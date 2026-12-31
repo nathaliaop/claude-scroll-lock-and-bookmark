@@ -4,7 +4,7 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, clicking a quote takes you back to it, and a bookmark keeps where you stopped reading.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      26.3.1
+// @version      26.3.2
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-bookmark/main/claude-scroll-lock-and-bookmark.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-bookmark/main/claude-scroll-lock-and-bookmark.user.js
 // @license      MIT
@@ -168,7 +168,7 @@
           tries = 0;
         } else if (performance.now() - blankAt > 3000) {
           // Nothing helped: better the page's own way than a white one.
-          const report = [`scroll-lock-and-bookmark 26.3.1`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
+          const report = [`scroll-lock-and-bookmark 26.3.2`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
           pinned = settling = false;
           anchor = null;
           if (area?.isConnected) goTo(area.scrollHeight);
@@ -206,8 +206,13 @@
       return `${describe(el)} ${Math.round(r.top - box.top)}..${Math.round(r.bottom - box.top)} ${getComputedStyle(el).contentVisibility ?? ""} ${el.getAttribute("style") ?? ""}`.slice(0, 200);
     };
     const under = document.elementsFromPoint(box.left + box.width / 2, (Math.max(box.top, 0) + Math.min(box.bottom, innerHeight)) * 0.6).filter((e) => area.contains(e));
-    const row = under.find((e) => e.parentElement?.childElementCount > 2)?.parentElement ?? under[0] ?? area;
-    return [`scroll-lock-and-bookmark 26.3.1`, `${what}; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight - area.clientHeight}, tela ${area.clientHeight}`, `segurando ${pinned}, principal ${mainArea() === area}, ligada ${area.isConnected}`, "embaixo:", ...under.map(line), "lista:", ...[...row.children].slice(-14).map(line), ...notes].join("\n");
+    // The longest list on the way up is the conversation: its rows around the screen tell which one is missing.
+    const list = under.reduce((most, e) => (e.childElementCount > most.childElementCount ? e : most), area);
+    const near = [...list.children].filter((e) => {
+      const r = e.getBoundingClientRect();
+      return r.bottom > box.top - 2 * area.clientHeight && r.top < box.bottom + 2 * area.clientHeight;
+    });
+    return [`scroll-lock-and-bookmark 26.3.2`, `${what}; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight - area.clientHeight}, tela ${area.clientHeight}`, `segurando ${pinned}, principal ${mainArea() === area}, ligada ${area.isConnected}`, "embaixo:", ...under.map(line), `lista, ${near.length} de ${list.childElementCount}:`, ...near.slice(0, 20).map(line), ...notes].join("\n");
   };
   /** The still picture of the conversation, while it is over the page. */
   let covered = null;
@@ -244,12 +249,12 @@
   };
   setInterval(watchWhite, 150);
   /** Nothing helped after sending: says so once, with how the page is built and none of its words. */
-  const stillWhite = (rows) => {
+  const stillWhite = (rows, from, to) => {
     // At the end Claude leaves room for the answer: that blank is its own.
     const left = area.scrollHeight - area.clientHeight - area.scrollTop;
     if (toldWhite || performance.now() - sentAt > 60000 || left < area.clientHeight) return;
     toldWhite = true;
-    const report = howItIs(`parte branca ${rows} de 45`);
+    const report = howItIs(`parte branca ${rows} de 45, de ${Math.round(from)} a ${Math.round(to)}`);
     tell(inWords("Part of the page stayed blank.", "Ficou uma parte branca."), report);
   };
   /** How tall the conversation is while the blank at its end is known to be the room kept for the answer. */
@@ -300,11 +305,12 @@
     const to = Math.min(box.bottom, innerHeight, boxNow()?.getBoundingClientRect().top ?? innerHeight);
     let run = 0;
     let longest = 0;
+    let hole = [0, 0];
     // Close together, or the space between lines would look like a blank.
     for (let i = 0; i < 45; i++) {
       const y = from + ((to - from) * (i + 0.5)) / 45;
       run = [0.25, 0.4, 0.5, 0.6, 0.75].some((x) => writtenAt([box.left + box.width * x, y])) ? 0 : run + 1;
-      longest = Math.max(longest, run);
+      if (run > longest) [longest, hole] = [run, [i + 1 - run, i + 1]];
     }
     if (longest < 15) return void (blankChecks = 0);
     // Blank down to the end, even after being told twice: it is the room for the answer, not something left undrawn.
@@ -316,7 +322,7 @@
         return stopAtTheEnd();
       }
     }
-    if (tries > 5) return stillWhite(longest);
+    if (tries > 5) return stillWhite(longest, ...hole.map((i) => (i * (to - from)) / 45 + from - box.top));
     const here = area;
     if (now - sentAt < 60000) stopFollowing();
     const say = () => here.dispatchEvent(new Event("scroll"));
@@ -429,7 +435,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-bookmark 26.3.1`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-bookmark 26.3.2`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell(inWords("The page jumped.", "A página pulou."), report, [inWords("↩ Go back", "↩ Voltar"), () => {
         goTo(was.top);
         pin();
@@ -488,7 +494,7 @@
     const now = performance.now();
     pulls = [...pulls.filter(([at]) => at > now - 1000), [now, Math.round(by)]];
     if (pulls.length < 12) return false;
-    const report = [`scroll-lock-and-bookmark 26.3.1`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
+    const report = [`scroll-lock-and-bookmark 26.3.2`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
     pulls = [];
     pinned = false;
     anchor = null;
