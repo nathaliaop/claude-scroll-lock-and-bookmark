@@ -4,7 +4,7 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, clicking a quote takes you back to it, and a bookmark keeps where you stopped reading.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      25.0
+// @version      25.1
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js
 // @run-at       document-start
@@ -146,7 +146,7 @@
           tries = 0;
         } else if (performance.now() - blankAt > 3000) {
           // Nothing helped: better the page's own way than a white one.
-          const report = [`scroll-lock-and-bookmark 25.0`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
+          const report = [`scroll-lock-and-bookmark 25.1`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
           pinned = settling = false;
           anchor = null;
           if (area?.isConnected) goTo(area.scrollHeight);
@@ -166,6 +166,32 @@
    * Where you scroll to has to be drawn too. If a good part of the screen stays empty, the page did not notice where it is:
    * it is told, and then moved a little and back, a few times. Where the page left a blank on purpose, that changes nothing.
    */
+  /** A page that measures its own height looks again at what to draw when it changes, even by one pixel. */
+  const resized = async (here) => {
+    const was = here.style.marginBottom;
+    here.style.marginBottom = `${(parseFloat(getComputedStyle(here).marginBottom) || 0) + 1}px`;
+    await frame();
+    await frame();
+    here.style.marginBottom = was;
+  };
+  let sentAt = -Infinity;
+  let toldWhite = false;
+  /** Nothing helped after sending: says so once, with how the page is built and none of its words. */
+  const stillWhite = (rows) => {
+    // At the end Claude leaves room for the answer: that blank is its own.
+    const left = area.scrollHeight - area.clientHeight - area.scrollTop;
+    if (toldWhite || performance.now() - sentAt > 60000 || left < area.clientHeight) return;
+    toldWhite = true;
+    const box = area.getBoundingClientRect();
+    const line = (el) => {
+      const r = el.getBoundingClientRect();
+      return `${describe(el)} ${Math.round(r.top - box.top)}..${Math.round(r.bottom - box.top)} ${getComputedStyle(el).contentVisibility ?? ""} ${el.getAttribute("style") ?? ""}`.slice(0, 200);
+    };
+    const under = document.elementsFromPoint(box.left + box.width / 2, (Math.max(box.top, 0) + Math.min(box.bottom, innerHeight)) * 0.6).filter((e) => area.contains(e));
+    const row = under.find((e) => e.parentElement?.childElementCount > 2)?.parentElement ?? under[0] ?? area;
+    const report = [`scroll-lock-and-bookmark 25.1`, `parte branca ${rows} de 45; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight - area.clientHeight}, tela ${area.clientHeight}`, `segurando ${pinned}, principal ${mainArea() === area}`, "embaixo:", ...under.map(line), "lista:", ...[...row.children].slice(-14).map(line), ...notes].join("\n");
+    tell("Ficou uma parte branca.", report);
+  };
   let lastTop = -1;
   let movedAt = 0;
   let tries = 0;
@@ -174,23 +200,26 @@
     const top = area.scrollTop;
     const now = performance.now();
     if (Math.abs(top - lastTop) > 1) [lastTop, movedAt, tries] = [top, now, 0];
-    if (tries > 5 || now - movedAt > 3000) return;
+    if (now - movedAt > 4000) return;
     const box = area.getBoundingClientRect();
     const from = Math.max(box.top, 0);
     const to = Math.min(box.bottom, innerHeight, boxNow()?.getBoundingClientRect().top ?? innerHeight);
     let run = 0;
     let longest = 0;
-    for (let i = 0; i < 14; i++) {
-      const y = from + ((to - from) * (i + 0.5)) / 14;
+    // Close together, or the space between lines would look like a blank.
+    for (let i = 0; i < 45; i++) {
+      const y = from + ((to - from) * (i + 0.5)) / 45;
       run = [0.25, 0.4, 0.5, 0.6, 0.75].some((x) => writtenAt([box.left + box.width * x, y])) ? 0 : run + 1;
       longest = Math.max(longest, run);
     }
-    if (longest < 5) return;
+    if (longest < 15) return;
+    if (tries > 5) return stillWhite(longest);
     const here = area;
     const say = () => here.dispatchEvent(new Event("scroll"));
     say();
     if (now - movedAt < 200) return; // still moving: only told
     const by = [0, 1, 60, here.clientHeight, 2 * here.clientHeight, 1][tries++];
+    if (tries === 3) resized(here);
     if (tries === 6) dispatchEvent(new Event("resize"));
     if (!by) return;
     // There and back at once, with nothing in between: waiting, you or the page could move, and the way back would be lost.
@@ -287,6 +316,7 @@
   let going = 0; // changes when a trip to a quote is no longer wanted
   const afterSending = () => {
     const now = performance.now();
+    sentAt = now;
     void watchView();
     if (now < watching) return;
     watching = now + 4000;
@@ -295,7 +325,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-bookmark 25.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-bookmark 25.1`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell("A página pulou.", report, ["↩ Voltar", () => {
         goTo(was.top);
         pin();
@@ -354,7 +384,7 @@
     const now = performance.now();
     pulls = [...pulls.filter(([at]) => at > now - 1000), [now, Math.round(by)]];
     if (pulls.length < 12) return false;
-    const report = [`scroll-lock-and-bookmark 25.0`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
+    const report = [`scroll-lock-and-bookmark 25.1`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
     pulls = [];
     pinned = false;
     anchor = null;
@@ -1075,7 +1105,7 @@
     const others = [...document.querySelectorAll('[title="Citar e falar"]')].filter((el) => !added.some((mine) => mine.contains(el)));
     if (warned || !others.length) return;
     warned = true;
-    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and bookmark” 25.0.", "scroll-lock-and-bookmark 25.0: outra cópia ligada");
+    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and bookmark” 25.1.", "scroll-lock-and-bookmark 25.1: outra cópia ligada");
   };
   const placeMic = () => {
     lookForAnother();
