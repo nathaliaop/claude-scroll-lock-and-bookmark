@@ -12,6 +12,10 @@ Click a quote to go back to the passage it came from, which lights up for a mome
 
 ![A passage is answered by voice and sent, and later a click on the quote goes back to it](demo/quote.gif)
 
+It listens in the language of your browser. To speak another one, click the two letters next to the microphone. It remembers your choice.
+
+![It listens in Portuguese, one click on the letters changes it to English, and the next time it is still in English](demo/language.gif)
+
 ## Bookmark
 
 Highlight any word and click the bookmark to mark where you stopped reading, at the start of that line. There is one per conversation, and marking again moves it. When it is out of sight, a button above the text box takes you to it. Click the ribbon to remove it.
@@ -35,7 +39,7 @@ Updates arrive by themselves. To get one right away, open Tampermonkey's menu an
 ## Good to know
 
 - The script sends nothing itself. It stores only your bookmarks and the language you speak, in this browser. Speech is recognized by your browser, and Chrome sends the audio to Google for that.
-- It listens in the language of your browser. If that is not the one you speak, click the two letters next to the microphone. Its few messages are in English, or in Portuguese when you speak it.
+- Its few messages are in English, or in Portuguese when you speak it.
 
 ## License
 
