@@ -2,6 +2,8 @@
 
 A userscript for Claude on the web (claude.ai).
 
+![On a sample page: a message is sent and the page stays, a passage is answered by voice, and a click on the quote goes back to it](demo.gif)
+
 - **Scroll lock**: the page stays where you are reading when you send a message. It only scrolls when you do.
 - **Highlight and talk**: highlight a passage and click the microphone next to "Quote". Talk, press Enter, and the quote and your words go to the text box. Esc cancels. With more than one quote, each answer is numbered: [1], [2], [3].
 - **Back to the quote**: click a quote to go to the passage it came from, which lights up for a moment. It looks for the passage without scrolling in front of you. After a reload it only finds what is up to some 15 screens away.
