@@ -4,7 +4,7 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, and clicking a quote takes you back to it.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      17.0
+// @version      18.0
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @run-at       document-start
@@ -154,7 +154,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-mic 17.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-mic 18.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell("A página pulou.", report, ["↩ Voltar", () => {
         goTo(was.top);
         pin();
@@ -487,7 +487,11 @@
   // Clicking a quote goes back to where it came from, and paints it for a moment.
   const squash = (text) => text.replace(/\s+/g, ""); // between paragraphs the selection has a line break and the page does not
   const bare = (text) => plain(text).replace(/^[“"'>↩\s]+|[…."”\s]+$/g, "");
-  const QUOTE = "blockquote, [class*='quote' i], [data-testid*='quote' i]";
+  /** Whether it is inside a quote. The page also says "quote" in class names that only style the quotes of a whole message, like "[&_blockquote]:pl-2": those do not count. */
+  const inQuote = (el) => {
+    for (; el && el !== area; el = el.parentElement) if (el.matches("blockquote, [data-testid*='quote' i]") || [...el.classList].some((name) => /quote/i.test(name) && !/[[\]&:]/.test(name))) return true;
+    return false;
+  };
   /** What was quoted since the page opened, and where. Only in memory. */
   const kept = [];
   const remember = () => {
@@ -521,9 +525,9 @@
   /** How far down the conversation something is. */
   const depth = (el) => area.scrollTop + el.getBoundingClientRect().top;
   /** The passage that says this, above the quote and never inside another quote. */
-  const findText = (text, above) => {
+  const findText = (text, above, sizes = [300, 80, 30]) => {
     const says = squash(text);
-    for (const wanted of new Set([300, 80, 30].map((most) => says.slice(0, most)))) {
+    for (const wanted of new Set(sizes.map((most) => says.slice(0, most)))) {
       // Down only through what holds the text, to the smallest piece that still does.
       const look = (el) => {
         const holders = [...el.children].filter((child) => squash(child.textContent).includes(wanted));
@@ -532,7 +536,7 @@
           if (found) return found;
         }
         const whole = !holders.length && el !== area && el.clientHeight < area.scrollHeight / 2 && el.getClientRects().length;
-        return whole && depth(el) < above && !el.closest(QUOTE) && !/^\s*>/.test(el.textContent) && !nearEditor(el) ? el : null;
+        return whole && depth(el) < above && !inQuote(el) && !/^\s*>/.test(el.textContent) && !nearEditor(el) ? el : null;
       };
       const found = look(area);
       if (found) return found;
@@ -569,38 +573,35 @@
     settling = false;
     pinned = false;
     let el = findText(text, above);
-    if (!el && top !== undefined) {
-      // What is far away is not drawn yet: go straight to where it was when quoted.
-      goTo(top);
-      await wait(120);
-      if (over()) return true;
+    // What is far away is not drawn yet. Look around where it was when quoted, or else only a few screens up: a long search is worse than none.
+    // Where everything is already drawn, scrolling would find nothing more.
+    const screen = area.clientHeight;
+    let drawn = 0;
+    const drawing = new MutationObserver(() => drawn++);
+    drawing.observe(area, { childList: true, subtree: true });
+    const places = top === undefined ? [1, 2, 3, 4, 5, 6, 7, 8].map((n) => from - n * 0.85 * screen) : [0, -0.8, 0.8, -1.6, 1.6, -2.4, 2.4].map((n) => top + n * screen);
+    for (const place of places) {
+      if (el || (top === undefined && place < -screen)) break;
+      goTo(place);
+      await wait(top === undefined ? 45 : 90);
+      if (over()) return drawing.disconnect();
       el = findText(text, above);
+      if (top === undefined && !drawn && place < from - 1.5 * screen) break;
     }
-    const until = performance.now() + 1200; // after a reload, only what is near is worth looking for
-    if (!el) goTo(from);
-    while (!el && performance.now() < until) {
-      const was = area.scrollTop;
-      goTo(was - area.clientHeight * 0.9);
-      await wait(45);
-      if (over()) return true;
-      el = findText(text, above);
-      if (Math.abs(area.scrollTop - was) < 2) break;
-    }
+    drawing.disconnect();
     if (!el) {
       goTo(from);
-      pin();
-      return false;
+      return pin();
     }
     flash(el, text, above);
     // Twice: what is drawn on the way changes the heights.
     for (let i = 0; i < 2; i++) {
       goTo(depth(el) - area.getBoundingClientRect().top - Math.min(area.clientHeight, innerHeight) * 0.3);
       await wait(60);
-      if (over()) return true;
+      if (over()) return;
       if (!el.isConnected) el = findText(text, above) ?? el;
     }
     pin();
-    return true;
   };
   addEventListener("click", (e) => {
     const target = e.target;
@@ -621,16 +622,15 @@
     const text = line ?? bare(el.textContent);
     const mine = kept.findLast((k) => sameQuote(k.text, text));
     const button = target.closest("button, [role=button]");
-    const cited = Boolean(line || mine || target.closest(QUOTE));
+    const above = composer ? Infinity : depth(el) - 4;
+    // An old quote may not look like one here. The very same words further up give it away.
+    const repeated = () => inside && !composer && text.length >= 20 && Boolean(findText(text, above, [300]));
+    const cited = Boolean(line || mine || inQuote(target) || (!button && repeated()));
     if (text.length < 6 || text.length > 4000 || (button && text.length < 20 && !mine)) return;
     if (composer ? !cited && !(button && /[“"…]/.test(el.textContent)) : !cited) return;
-    const above = composer ? Infinity : depth(el) - 4;
     // The original of something quoted here is not a quote: clicking it leads nowhere.
-    if (mine && !line && !composer && !target.closest(QUOTE) && !findText(mine.text, above) && Math.abs(area.scrollTop - mine.top) < area.clientHeight) return;
-    void goBackTo(mine ?? { text }, above).then((found) => {
-      if (found) return;
-      tell("Não achei o trecho.", [`scroll-lock-and-mic 17.0`, `citação ${cited}, lembrada ${Boolean(mine)}, caixa ${composer}, letras ${text.length}`, `clique ${[target, target.parentElement, target.parentElement?.parentElement, target.parentElement?.parentElement?.parentElement].map(describe).join(" < ")}`, `área ${describe(area)} ${area.scrollHeight}/${area.clientHeight}, filhos ${area.children.length}`].join("\n"));
-    });
+    if (mine && !line && !composer && !inQuote(target) && !findText(mine.text, above) && Math.abs(area.scrollTop - mine.top) < area.clientHeight) return;
+    void goBackTo(mine ?? { text }, above);
   }, true);
   const quoteAndTalk = (e) => {
     e.stopPropagation();
@@ -654,7 +654,7 @@
     const others = [...document.querySelectorAll('[title="Citar e falar"]')].filter((el) => !added.some((mine) => mine.contains(el)));
     if (warned || !others.length) return;
     warned = true;
-    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 17.0.", "scroll-lock-and-mic 17.0: outra cópia ligada");
+    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 18.0.", "scroll-lock-and-mic 18.0: outra cópia ligada");
   };
   const placeMic = () => {
     lookForAnother();
