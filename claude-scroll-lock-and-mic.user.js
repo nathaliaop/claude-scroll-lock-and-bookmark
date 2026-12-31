@@ -4,7 +4,7 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, and clicking a quote takes you back to it.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      14.0
+// @version      15.0
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @run-at       document-start
@@ -13,6 +13,9 @@
 // Keeps nothing. Holds the scroll and, only while the little voice window is open, uses the browser's own speech recognition.
 (() => {
   "use strict";
+  // Installed twice: one is enough, two would fight over the page.
+  if (window[Symbol.for("scroll-lock-and-mic")]) return;
+  window[Symbol.for("scroll-lock-and-mic")] = true;
   const BY_HAND = 600; // ms after you scroll in which the movement is yours
   let area = null; // what scrolls
   let anchor = null; // the text you are reading
@@ -151,7 +154,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-mic 14.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-mic 15.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell("A página pulou.", report, ["↩ Voltar", () => {
         goTo(was.top);
         pin();
@@ -605,7 +608,7 @@
     if (mine && !line && !composer && !target.closest(QUOTE) && !findText(mine.text, above) && Math.abs(area.scrollTop - mine.top) < area.clientHeight) return;
     void goBackTo(mine ?? { text }, above).then((found) => {
       if (found) return;
-      tell("Não achei o trecho.", [`scroll-lock-and-mic 14.0`, `citação ${cited}, lembrada ${Boolean(mine)}, caixa ${composer}, letras ${text.length}`, `clique ${[target, target.parentElement, target.parentElement?.parentElement, target.parentElement?.parentElement?.parentElement].map(describe).join(" < ")}`, `área ${describe(area)} ${area.scrollHeight}/${area.clientHeight}, filhos ${area.children.length}`].join("\n"));
+      tell("Não achei o trecho.", [`scroll-lock-and-mic 15.0`, `citação ${cited}, lembrada ${Boolean(mine)}, caixa ${composer}, letras ${text.length}`, `clique ${[target, target.parentElement, target.parentElement?.parentElement, target.parentElement?.parentElement?.parentElement].map(describe).join(" < ")}`, `área ${describe(area)} ${area.scrollHeight}/${area.clientHeight}, filhos ${area.children.length}`].join("\n"));
     });
   }, true);
   const quoteAndTalk = (e) => {
