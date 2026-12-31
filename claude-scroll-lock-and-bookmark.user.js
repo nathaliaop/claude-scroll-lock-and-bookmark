@@ -4,7 +4,7 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, clicking a quote takes you back to it, and a bookmark keeps where you stopped reading.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      26.1
+// @version      26.2
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js
 // @license      MIT
@@ -112,8 +112,8 @@
     queueMicrotask(tell); // before anything is painted
   };
   /** Something written or drawn at this point of the conversation, not only an empty box. */
-  const writtenAt = ([x, y]) =>
-    document.elementsFromPoint(x, y).some((e) => area?.contains(e) && e !== area && (/^(IMG|svg|CANVAS|VIDEO)$/.test(e.tagName) || [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())));
+  const writtenAt = ([x, y], here = area) =>
+    document.elementsFromPoint(x, y).some((e) => here?.contains(e) && e !== here && (/^(IMG|svg|CANVAS|VIDEO)$/.test(e.tagName) || [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())));
   const frame = () => new Promise((done) => requestAnimationFrame(done));
   let away = false; // moved for a moment to make the page draw
   let watch = 0;
@@ -127,7 +127,7 @@
     if (!box) return;
     const bottom = Math.min(box.bottom, innerHeight, boxNow()?.getBoundingClientRect().top ?? innerHeight);
     const top = Math.max(box.top, 0);
-    const points = [0.3, 0.4, 0.5, 0.6, 0.7].flatMap((x) => Array.from({ length: 16 }, (_, i) => [box.left + box.width * x, top + ((bottom - top) * (i + 0.5)) / 16])).filter(writtenAt);
+    const points = [0.3, 0.4, 0.5, 0.6, 0.7].flatMap((x) => Array.from({ length: 16 }, (_, i) => [box.left + box.width * x, top + ((bottom - top) * (i + 0.5)) / 16])).filter((at) => writtenAt(at));
     if (points.length < 4) return;
     const gone = () => points.filter((at) => !writtenAt(at)).length > points.length * 0.7;
     const show = stillPicture(true);
@@ -168,7 +168,7 @@
           tries = 0;
         } else if (performance.now() - blankAt > 3000) {
           // Nothing helped: better the page's own way than a white one.
-          const report = [`scroll-lock-and-bookmark 26.1`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
+          const report = [`scroll-lock-and-bookmark 26.2`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
           pinned = settling = false;
           anchor = null;
           if (area?.isConnected) goTo(area.scrollHeight);
@@ -198,12 +198,8 @@
   };
   let sentAt = -Infinity;
   let toldWhite = false;
-  /** Nothing helped after sending: says so once, with how the page is built and none of its words. */
-  const stillWhite = (rows) => {
-    // At the end Claude leaves room for the answer: that blank is its own.
-    const left = area.scrollHeight - area.clientHeight - area.scrollTop;
-    if (toldWhite || performance.now() - sentAt > 60000 || left < area.clientHeight) return;
-    toldWhite = true;
+  /** How the page is built around what is on the screen, with none of its words. */
+  const howItIs = (what) => {
     const box = area.getBoundingClientRect();
     const line = (el) => {
       const r = el.getBoundingClientRect();
@@ -211,7 +207,49 @@
     };
     const under = document.elementsFromPoint(box.left + box.width / 2, (Math.max(box.top, 0) + Math.min(box.bottom, innerHeight)) * 0.6).filter((e) => area.contains(e));
     const row = under.find((e) => e.parentElement?.childElementCount > 2)?.parentElement ?? under[0] ?? area;
-    const report = [`scroll-lock-and-bookmark 26.1`, `parte branca ${rows} de 45; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight - area.clientHeight}, tela ${area.clientHeight}`, `segurando ${pinned}, principal ${mainArea() === area}`, "embaixo:", ...under.map(line), "lista:", ...[...row.children].slice(-14).map(line), ...notes].join("\n");
+    return [`scroll-lock-and-bookmark 26.2`, `${what}; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight - area.clientHeight}, tela ${area.clientHeight}`, `segurando ${pinned}, principal ${mainArea() === area}, ligada ${area.isConnected}`, "embaixo:", ...under.map(line), "lista:", ...[...row.children].slice(-14).map(line), ...notes].join("\n");
+  };
+  /** The still picture of the conversation, while it is over the page. */
+  let covered = null;
+  /** A white screen that comes and goes is told too, for now, so its cause can be found. */
+  const steps = []; // what the last two seconds were like
+  let whiteFrom = 0;
+  let whiteReport = "";
+  let wroteAt = "";
+  const watchWhite = () => {
+    const now = performance.now();
+    const here = area?.isConnected ? area : mainArea();
+    if (!here || document.hidden || covered?.isConnected) return void (whiteFrom = 0);
+    const box = here.getBoundingClientRect();
+    const from = Math.max(box.top, 0);
+    const to = Math.min(box.bottom, innerHeight, boxNow()?.getBoundingClientRect().top ?? innerHeight);
+    const rows = Array.from({ length: 24 }, (_, i) => from + ((to - from) * (i + 0.5)) / 24);
+    const white = to - from > 200 && !rows.some((y) => [0.25, 0.4, 0.5, 0.6, 0.75].some((x) => writtenAt([box.left + box.width * x, y], here)));
+    steps.push(`${Math.round(now)} ${white ? "branca" : "escrita"} ${Math.round(here.scrollTop)} de ${here.scrollHeight - here.clientHeight}${here === area ? "" : " outra"}${settling ? " rolando" : ""}${trip ? " indo" : ""}`);
+    if (steps.length > 14) steps.shift();
+    // Only where something was already written: a conversation that is still opening is white by itself.
+    if (!white) {
+      wroteAt = location.pathname;
+      if (whiteFrom && now - whiteFrom > 500 && whiteReport) tell(inWords("The page went blank for a moment.", "A tela ficou branca por um momento."), `${whiteReport}\nvoltou depois de ${Math.round(now - whiteFrom)}ms, ${Math.round(now - sentAt)}ms depois de enviar\n${steps.join("\n")}`);
+      [whiteFrom, whiteReport] = [0, ""];
+      return;
+    }
+    if (wroteAt !== location.pathname) return;
+    whiteFrom ||= now;
+    if (now - whiteFrom > 300 && !whiteReport && area?.isConnected) whiteReport = `${howItIs("tela toda branca")}\nantes:\n${steps.join("\n")}`;
+    if (now - whiteFrom > 4000 && whiteReport) {
+      tell(inWords("The page went blank.", "A tela ficou branca."), `${whiteReport}\nnão voltou em 4s, ${Math.round(now - sentAt)}ms depois de enviar\n${steps.join("\n")}`);
+      wroteAt = ""; // once is enough
+    }
+  };
+  setInterval(watchWhite, 150);
+  /** Nothing helped after sending: says so once, with how the page is built and none of its words. */
+  const stillWhite = (rows) => {
+    // At the end Claude leaves room for the answer: that blank is its own.
+    const left = area.scrollHeight - area.clientHeight - area.scrollTop;
+    if (toldWhite || performance.now() - sentAt > 60000 || left < area.clientHeight) return;
+    toldWhite = true;
+    const report = howItIs(`parte branca ${rows} de 45`);
     tell(inWords("Part of the page stayed blank.", "Ficou uma parte branca."), report);
   };
   /** How tall the conversation is while the blank at its end is known to be the room kept for the answer. */
@@ -391,7 +429,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-bookmark 26.1`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-bookmark 26.2`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell(inWords("The page jumped.", "A página pulou."), report, [inWords("↩ Go back", "↩ Voltar"), () => {
         goTo(was.top);
         pin();
@@ -450,7 +488,7 @@
     const now = performance.now();
     pulls = [...pulls.filter(([at]) => at > now - 1000), [now, Math.round(by)]];
     if (pulls.length < 12) return false;
-    const report = [`scroll-lock-and-bookmark 26.1`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
+    const report = [`scroll-lock-and-bookmark 26.2`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
     pulls = [];
     pinned = false;
     anchor = null;
@@ -666,16 +704,34 @@
     const insert = (text) => document.execCommand("insertText", false, text);
     // The text box takes in one change at a time, and the cursor is one too: a moment between them, or the next would go to the wrong place.
     const moment = () => new Promise((done) => setTimeout(done, 40));
+    /** What is written may be erased and written again on the way: until this lets go, the text box grows with it but does not shrink and shake. */
+    const onlyGrow = (frame) => {
+      const had = frame.style.minHeight;
+      let tallest = 0;
+      const hold = () => {
+        const height = parseFloat(getComputedStyle(frame).height);
+        if (height > tallest) frame.style.minHeight = `${(tallest = height)}px`;
+      };
+      hold();
+      const watch = new ResizeObserver(hold);
+      watch.observe(frame);
+      return () => {
+        watch.disconnect();
+        frame.style.minHeight = had;
+      };
+    };
     const type = async (text) => {
       const box = editorNow();
       if (!box || !text) return;
       typing = true;
+      const letGo = onlyGrow(box.parentElement);
       try {
         const before = linesOf(box);
         await write(box, text);
         await putRight(box, before, text);
         if (quotes > 1) await nextLine(box);
       } finally {
+        letGo();
         typing = false;
       }
     };
@@ -974,6 +1030,7 @@
     return () => {
       document.body.append(still);
       raw.top.set.call(still, top);
+      covered = still;
       return () => still.remove();
     };
   };
@@ -1268,7 +1325,7 @@
     const others = [...document.querySelectorAll('[title="Citar e falar"]')].filter((el) => !added.some((mine) => mine.contains(el)));
     if (warned || !others.length) return;
     warned = true;
-    tell(inWords("Another copy of this script is on, and the two fight. In Tampermonkey, keep only “Claude: scroll lock and bookmark” 26.1.", "Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and bookmark” 26.1."), "scroll-lock-and-bookmark 26.1: outra cópia ligada");
+    tell(inWords("Another copy of this script is on, and the two fight. In Tampermonkey, keep only “Claude: scroll lock and bookmark” 26.2.", "Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and bookmark” 26.2."), "scroll-lock-and-bookmark 26.2: outra cópia ligada");
   };
   const placeMic = () => {
     lookForAnother();
