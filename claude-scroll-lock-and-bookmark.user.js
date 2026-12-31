@@ -4,9 +4,10 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, clicking a quote takes you back to it, and a bookmark keeps where you stopped reading.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      25.4
+// @version      26.0
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js
+// @license      MIT
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
@@ -167,7 +168,7 @@
           tries = 0;
         } else if (performance.now() - blankAt > 3000) {
           // Nothing helped: better the page's own way than a white one.
-          const report = [`scroll-lock-and-bookmark 25.4`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
+          const report = [`scroll-lock-and-bookmark 26.0`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
           pinned = settling = false;
           anchor = null;
           if (area?.isConnected) goTo(area.scrollHeight);
@@ -210,8 +211,8 @@
     };
     const under = document.elementsFromPoint(box.left + box.width / 2, (Math.max(box.top, 0) + Math.min(box.bottom, innerHeight)) * 0.6).filter((e) => area.contains(e));
     const row = under.find((e) => e.parentElement?.childElementCount > 2)?.parentElement ?? under[0] ?? area;
-    const report = [`scroll-lock-and-bookmark 25.4`, `parte branca ${rows} de 45; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight - area.clientHeight}, tela ${area.clientHeight}`, `segurando ${pinned}, principal ${mainArea() === area}`, "embaixo:", ...under.map(line), "lista:", ...[...row.children].slice(-14).map(line), ...notes].join("\n");
-    tell("Ficou uma parte branca.", report);
+    const report = [`scroll-lock-and-bookmark 26.0`, `parte branca ${rows} de 45; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight - area.clientHeight}, tela ${area.clientHeight}`, `segurando ${pinned}, principal ${mainArea() === area}`, "embaixo:", ...under.map(line), "lista:", ...[...row.children].slice(-14).map(line), ...notes].join("\n");
+    tell(inWords("Part of the page stayed blank.", "Ficou uma parte branca."), report);
   };
   /** How tall the conversation is while the blank at its end is known to be the room kept for the answer. */
   let roomIn = 0;
@@ -374,7 +375,7 @@
       });
       return b;
     };
-    box.append(text, ...[...more, ["Copiar o que houve", () => void navigator.clipboard.writeText(report)], ["✕", () => {}]].map(button));
+    box.append(text, ...[...more, [inWords("Copy what happened", "Copiar o que houve"), () => void navigator.clipboard.writeText(report)], ["✕", () => {}]].map(button));
     document.body.append(box);
   };
   let hands = 0;
@@ -390,8 +391,8 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-bookmark 25.4`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
-      tell("A página pulou.", report, ["↩ Voltar", () => {
+      const report = [`scroll-lock-and-bookmark 26.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      tell(inWords("The page jumped.", "A página pulou."), report, [inWords("↩ Go back", "↩ Voltar"), () => {
         goTo(was.top);
         pin();
       }]);
@@ -449,11 +450,11 @@
     const now = performance.now();
     pulls = [...pulls.filter(([at]) => at > now - 1000), [now, Math.round(by)]];
     if (pulls.length < 12) return false;
-    const report = [`scroll-lock-and-bookmark 25.4`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
+    const report = [`scroll-lock-and-bookmark 26.0`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
     pulls = [];
     pinned = false;
     anchor = null;
-    tell("A página brigou com o script, e ele soltou.", report);
+    tell(inWords("The page fought the script, and it let go.", "A página brigou com o script, e ele soltou."), report);
     return true;
   };
   const keep = () => {
@@ -528,7 +529,20 @@
   requestAnimationFrame(keep);
 
   // The microphone next to "Quote": you talk in a little window near the passage, then the quote and your words go to the text box.
-  const LANGUAGE = "pt-BR"; // the language you speak
+  /** The languages of your browser, and the two this script writes in. */
+  const LANGUAGES = [...navigator.languages, "en-US", "pt-BR"].map((l) => ({ en: "en-US", pt: "pt-BR" })[l] ?? l).filter((l, i, all) => all.findIndex((o) => o.slice(0, 2) === l.slice(0, 2)) === i);
+  const SPOKEN = "scroll-lock-language";
+  /** The one you picked in the talk window. Before that, the first of your browser that is not English, or else English. */
+  const language = () => {
+    try {
+      const picked = localStorage.getItem(SPOKEN);
+      if (LANGUAGES.includes(picked)) return picked;
+    } catch {
+      // The browser keeps nothing here.
+    }
+    return navigator.languages.map((l) => LANGUAGES.find((o) => o.slice(0, 2) === l.slice(0, 2))).find((l) => l && !l.startsWith("en")) ?? LANGUAGES.find((l) => l.startsWith("en"));
+  };
+  const inWords = (english, portuguese) => (language().startsWith("pt") ? portuguese : english);
   const plain = (text) => text.replace(/\s+/g, " ").trim();
   const editorNow = () => {
     const at = document.activeElement?.closest?.(EDITOR);
@@ -577,9 +591,11 @@
     const extract = make(`border-left:2px solid ${rim};padding-left:9px;color:${dim};display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden`, quoted);
     const said = make("flex:1;min-width:0;max-height:160px;overflow:auto;overflow-wrap:anywhere;align-self:center");
     const button = make("flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:6px;cursor:pointer", drawMic());
-    button.title = "Terminar";
-    const pop = make(`position:fixed;z-index:2147483647;box-sizing:border-box;width:min(322px,calc(100vw - 16px));padding:11px 16px;border:1px solid ${rim};border-radius:14px;background:${back};color:${ink};box-shadow:0 4px 18px rgb(0 0 0/.16);font:15px/1.35 ${page.fontFamily}`, extract, make("display:flex;align-items:flex-end;gap:8px;margin-top:8px", said, button));
-    pop.setAttribute("aria-label", "Pergunta por voz");
+    button.title = inWords("Finish", "Terminar");
+    const tongue = make(`flex:none;display:grid;place-items:center;min-width:26px;height:26px;border-radius:6px;color:${dim};font-size:12px;cursor:pointer`, language().slice(0, 2).toUpperCase());
+    tongue.title = inWords("Change language", "Trocar o idioma");
+    const pop = make(`position:fixed;z-index:2147483647;box-sizing:border-box;width:min(322px,calc(100vw - 16px));padding:11px 16px;border:1px solid ${rim};border-radius:14px;background:${back};color:${ink};box-shadow:0 4px 18px rgb(0 0 0/.16);font:15px/1.35 ${page.fontFamily}`, extract, make("display:flex;align-items:flex-end;gap:8px;margin-top:8px", said, tongue, button));
+    pop.setAttribute("aria-label", inWords("Ask by voice", "Pergunta por voz"));
     for (const type of ["pointerdown", "mousedown"]) pop.addEventListener(type, (e) => e.preventDefault()); // the cursor stays in the text box
 
     const TALLEST = 250; // the window with a long speech in it
@@ -595,14 +611,19 @@
       const text = `${sure} ${maybe}`.replace(/\s+/g, " ").trim();
       return text.charAt(0).toUpperCase() + text.slice(1);
     };
-    const TROUBLE = { "not-allowed": "O navegador não deixou usar o microfone. Clique no ícone à esquerda do endereço e permita.", "service-not-allowed": "Este navegador não deixa usar o reconhecimento de voz dele.", "audio-capture": "Não achei um microfone neste computador.", network: "O reconhecimento de voz do navegador está sem conexão." };
+    const TROUBLE = {
+      "not-allowed": inWords("The browser did not allow the microphone. Click the icon to the left of the address and allow it.", "O navegador não deixou usar o microfone. Clique no ícone à esquerda do endereço e permita."),
+      "service-not-allowed": inWords("This browser does not allow its speech recognition here.", "Este navegador não deixa usar o reconhecimento de voz dele."),
+      "audio-capture": inWords("No microphone was found on this computer.", "Não achei um microfone neste computador."),
+      network: inWords("The browser's speech recognition is offline.", "O reconhecimento de voz do navegador está sem conexão."),
+    };
     const start = () => {
       const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
-      if (!Recognition) return void (trouble = "Este navegador não tem reconhecimento de voz. No Chrome tem.");
+      if (!Recognition) return void (trouble = inWords("This browser has no speech recognition. Chrome does.", "Este navegador não tem reconhecimento de voz. No Chrome tem."));
       trouble = "";
       on = true;
       heard = new Recognition();
-      heard.lang = LANGUAGE;
+      heard.lang = language();
       heard.continuous = true;
       heard.interimResults = true;
       const before = sure;
@@ -755,10 +776,22 @@
     // Clicking again finishes.
     button.addEventListener("click", () => (trouble && !spoken() ? start() : finish()));
 
+    // What was heard in the wrong language is of no use: it starts over in the next one.
+    tongue.addEventListener("click", () => {
+      try {
+        localStorage.setItem(SPOKEN, LANGUAGES[(LANGUAGES.indexOf(language()) + 1) % LANGUAGES.length]);
+      } catch {
+        return;
+      }
+      tongue.textContent = language().slice(0, 2).toUpperCase();
+      sure = maybe = "";
+      if (on) heard?.abort();
+    });
+
     const draw = () => {
       if (!pop.isConnected) return;
       const text = spoken();
-      const show = trouble || text || "Ouvindo…";
+      const show = trouble || text || inWords("Listening…", "Ouvindo…");
       if (said.textContent !== show) {
         said.textContent = show;
         said.scrollTop = said.scrollHeight;
@@ -1138,7 +1171,7 @@
     showMark();
   };
   const ribbon = make(`position:absolute;left:0;top:-15px;padding:6px 6px 10px 0;color:${BLUE};cursor:pointer;pointer-events:auto`, drawMark(true));
-  ribbon.title = "Tirar o marcador";
+  ribbon.title = inWords("Remove the bookmark", "Tirar o marcador");
   ribbon.addEventListener("click", (e) => {
     e.stopPropagation();
     saveMark(null);
@@ -1146,7 +1179,7 @@
   });
   const flag = make("position:absolute;height:0;z-index:5;pointer-events:none", make(`position:absolute;left:22px;right:0;top:0;border-top:2px dashed ${BLUE};opacity:.7`), ribbon);
   flag.id = "scroll-lock-mark";
-  const toMark = make(`position:fixed;z-index:2147482000;display:none;align-items:center;gap:6px;padding:6px 12px 6px 9px;border-radius:16px;border:1px solid ${BLUE};background:#fff;color:${BLUE};font:600 13px sans-serif;cursor:pointer;box-shadow:0 2px 8px rgb(0 0 0/.12);user-select:none`, drawMark(true), "Ir para onde parei");
+  const toMark = make(`position:fixed;z-index:2147482000;display:none;align-items:center;gap:6px;padding:6px 12px 6px 9px;border-radius:16px;border:1px solid ${BLUE};background:#fff;color:${BLUE};font:600 13px sans-serif;cursor:pointer;box-shadow:0 2px 8px rgb(0 0 0/.12);user-select:none`, drawMark(true), inWords("Go to where I stopped", "Ir para onde parei"));
   toMark.id = "scroll-lock-to-mark";
   toMark.addEventListener("click", async (e) => {
     e.stopPropagation();
@@ -1157,10 +1190,10 @@
     const moved = hands;
     const found = await goBackTo({ text, top }, Infinity, () => (mark ? (marked = findMark()) : null), (el) => area.scrollTop + markedLine(el));
     if (!found && hands === moved) {
-      word.data = "Não achei. Suba um pouco e tente de novo";
+      word.data = inWords("Not found. Scroll up a little and try again", "Não achei. Suba um pouco e tente de novo");
       await new Promise((done) => setTimeout(done, 2500));
     }
-    word.data = "Ir para onde parei";
+    word.data = inWords("Go to where I stopped", "Ir para onde parei");
     delete toMark.dataset.going;
     showMark();
   });
@@ -1211,7 +1244,7 @@
     const others = [...document.querySelectorAll('[title="Citar e falar"]')].filter((el) => !added.some((mine) => mine.contains(el)));
     if (warned || !others.length) return;
     warned = true;
-    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and bookmark” 25.4.", "scroll-lock-and-bookmark 25.4: outra cópia ligada");
+    tell(inWords("Another copy of this script is on, and the two fight. In Tampermonkey, keep only “Claude: scroll lock and bookmark” 26.0.", "Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and bookmark” 26.0."), "scroll-lock-and-bookmark 26.0: outra cópia ligada");
   };
   const placeMic = () => {
     lookForAnother();
@@ -1254,7 +1287,7 @@
       return make("width:1px;align-self:stretch;flex:none;background:currentColor;opacity:.2");
     };
     // At the end of the bar, to leave the order of Claude's own buttons alone. The microphone, used the most, has the corner.
-    for (const one of [button("Parei de ler aqui", drawMark(false), markHere), button("Citar e falar", drawMic(), quoteAndTalk)]) {
+    for (const one of [button(inWords("I stopped reading here", "Parei de ler aqui"), drawMark(false), markHere), button(inWords("Quote and talk", "Citar e falar"), drawMic(), quoteAndTalk)]) {
       row.append(one);
       added.push(one);
       if ([one, one.firstElementChild].some((el) => line(el, "Left")) || line(cell, "Right") || line(quote, "Right")) continue;

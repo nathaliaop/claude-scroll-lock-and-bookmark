@@ -34,5 +34,9 @@ Updates arrive by themselves. To get one right away, open Tampermonkey's menu an
 
 ## Good to know
 
-- The script sends nothing itself. It stores only your bookmarks, in this browser. Speech is recognized by your browser, and Chrome sends the audio to Google for that.
-- It listens in Brazilian Portuguese. To change it, edit `LANGUAGE` in the script. Its few messages are in Portuguese too.
+- The script sends nothing itself. It stores only your bookmarks and the language you speak, in this browser. Speech is recognized by your browser, and Chrome sends the audio to Google for that.
+- It listens in the language of your browser. If that is not the one you speak, click the two letters next to the microphone. Its few messages are in English, or in Portuguese when you speak it.
+
+## License
+
+[MIT](LICENSE)
