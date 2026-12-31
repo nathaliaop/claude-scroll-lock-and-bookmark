@@ -4,9 +4,9 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, and clicking a quote takes you back to it.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      21.0
-// @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
-// @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
+// @version      22.0
+// @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-mic.user.js
+// @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-mic.user.js
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
@@ -205,7 +205,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-mic 21.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-mic 22.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell("A página pulou.", report, ["↩ Voltar", () => {
         goTo(was.top);
         pin();
@@ -761,7 +761,7 @@
     const others = [...document.querySelectorAll('[title="Citar e falar"]')].filter((el) => !added.some((mine) => mine.contains(el)));
     if (warned || !others.length) return;
     warned = true;
-    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 21.0.", "scroll-lock-and-mic 21.0: outra cópia ligada");
+    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 22.0.", "scroll-lock-and-mic 22.0: outra cópia ligada");
   };
   const placeMic = () => {
     lookForAnother();
