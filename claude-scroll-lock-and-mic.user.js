@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Claude: scroll lock and mic
 // @namespace    https://github.com/nathaliaop/claude-scroll-lock-and-mic
-// @description  The page stays where you are when you send a message, and you can reply to a highlighted passage by voice.
+// @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, and clicking a quote takes you back to it.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      12.0
+// @version      13.0
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @run-at       document-start
@@ -85,6 +85,7 @@
   const holdHere = (sending = false) => {
     const main = mainArea();
     // When sending, hold at once, even if you have just scrolled or clicked something.
+    if (sending) going++;
     if (main && (main !== area || (sending && settling))) {
       area = main;
       pin();
@@ -126,6 +127,7 @@
     document.body.append(box);
   };
   let hands = 0;
+  let going = 0; // changes when a trip to a quote is no longer wanted
   const afterSending = () => {
     const now = performance.now();
     if (now < watching) return;
@@ -135,7 +137,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-mic 12.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-mic 13.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell("A página pulou.", report, ["↩ Voltar", () => {
         goTo(was.top);
         pin();
@@ -454,12 +456,140 @@
     start();
     draw();
   };
+  // Clicking a quote goes back to where it came from, and paints it for a moment.
+  const squash = (text) => text.replace(/\s+/g, ""); // between paragraphs the selection has a line break and the page does not
+  const bare = (text) => plain(text).replace(/^[“"'>↩\s]+|[…."”\s]+$/g, "");
+  const QUOTE = "blockquote, [class*='quote' i], [data-testid*='quote' i]";
+  /** What was quoted since the page opened, and where. Only in memory. */
+  const kept = [];
+  const remember = () => {
+    const text = bare(String(getSelection()));
+    const main = mainArea();
+    if (text && main && kept.at(-1)?.text !== text) kept.push({ text, top: main.scrollTop });
+  };
+  let talking = false; // this click only closed the voice window
+  addEventListener("pointerdown", (e) => {
+    talking = Boolean(closePop);
+    const button = e.target instanceof Element && e.target.closest(BUTTONS);
+    if (button && button === quoteButton()) remember();
+  }, true);
+  const sameQuote = (quote, text) => {
+    const [a, b] = [quote, text].map(squash);
+    return b.length >= 6 && (a.startsWith(b) || (a.length >= 6 && b.startsWith(a) && b.length < a.length + 60) || (b.length >= 20 && a.includes(b)));
+  };
+  /** In a message written as one piece, the "> …" line that was clicked. */
+  const lineAt = (e) => {
+    const at = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+    const whole = at?.startContainer.nodeType === 3 ? at.startContainer.data : "";
+    if (!whole.includes("\n")) return null;
+    const line = whole.slice(whole.lastIndexOf("\n", at.startOffset - 1) + 1).split("\n")[0];
+    return /^\s*>/.test(line) ? bare(line) : null;
+  };
+  /** The cards right above where you write. */
+  const overBox = (el, e) => {
+    const box = [...document.querySelectorAll(EDITOR)].filter((b) => b.getClientRects().length).pop()?.getBoundingClientRect();
+    return Boolean(box) && !area?.contains(el) && e.clientX > box.left - 60 && e.clientX < box.right + 60 && e.clientY > box.top - 260 && e.clientY < box.bottom + 80;
+  };
+  /** How far down the conversation something is. */
+  const depth = (el) => area.scrollTop + el.getBoundingClientRect().top;
+  /** The passage that says this, above the quote and never inside another quote. */
+  const findText = (text, above) => {
+    const says = squash(text);
+    for (const wanted of new Set([300, 80, 30].map((most) => says.slice(0, most)))) {
+      // Down only through what holds the text, to the smallest piece that still does.
+      const look = (el) => {
+        const holders = [...el.children].filter((child) => squash(child.textContent).includes(wanted));
+        for (const child of holders) {
+          const found = look(child);
+          if (found) return found;
+        }
+        const whole = !holders.length && el !== area && el.clientHeight < area.scrollHeight / 2 && el.getClientRects().length;
+        return whole && depth(el) < above && !el.closest(QUOTE) && !/^\s*>/.test(el.textContent) && !nearEditor(el) ? el : null;
+      };
+      const found = look(area);
+      if (found) return found;
+    }
+    return null;
+  };
+  const goBackTo = async ({ text, top }, above) => {
+    const turn = ++going;
+    const moved = hands;
+    const over = () => turn !== going || moved !== hands; // you sent, scrolled or clicked another
+    const from = area.scrollTop;
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    settling = false;
+    pinned = false;
+    let el = findText(text, above);
+    if (!el && top !== undefined) {
+      // What is far away is not drawn yet: go straight to where it was when quoted.
+      goTo(top);
+      await wait(120);
+      if (over()) return true;
+      el = findText(text, above);
+    }
+    const until = performance.now() + 1200; // after a reload, only what is near is worth looking for
+    if (!el) goTo(from);
+    while (!el && performance.now() < until) {
+      const was = area.scrollTop;
+      goTo(was - area.clientHeight * 0.9);
+      await wait(45);
+      if (over()) return true;
+      el = findText(text, above);
+      if (Math.abs(area.scrollTop - was) < 2) break;
+    }
+    if (!el) {
+      goTo(from);
+      pin();
+      return false;
+    }
+    // Twice: what is drawn on the way changes the heights.
+    for (let i = 0; i < 2; i++) {
+      goTo(depth(el) - area.getBoundingClientRect().top - Math.min(area.clientHeight, innerHeight) * 0.3);
+      await wait(60);
+      if (over()) return true;
+      if (!el.isConnected) el = findText(text, above) ?? el;
+    }
+    el.animate([{ backgroundColor: "rgb(90 150 255 / .45)" }, { backgroundColor: "transparent" }], { duration: 1800 });
+    pin();
+    return true;
+  };
+  addEventListener("click", (e) => {
+    const target = e.target;
+    if (!e.isTrusted || !(target instanceof Element) || closePop || talking || String(getSelection()).trim() || target.closest(EDITOR) || target.closest("a, #scroll-lock-notice")) return;
+    const main = mainArea();
+    if (!main) return;
+    if (main !== area) {
+      area = main;
+      pin();
+    }
+    const inside = area.contains(target);
+    const composer = inBox(target) || overBox(target, e);
+    if (!composer && !inside) return;
+    // The smallest piece with enough text not to be taken for another.
+    let el = target;
+    for (let up = 0; up < 5 && el.parentElement && el !== area && bare(el.textContent).length < 6; up++) el = el.parentElement;
+    const line = lineAt(e);
+    const text = line ?? bare(el.textContent);
+    const mine = kept.findLast((k) => sameQuote(k.text, text));
+    const button = target.closest("button, [role=button]");
+    const cited = Boolean(line || mine || target.closest(QUOTE));
+    if (text.length < 6 || text.length > 4000 || (button && text.length < 20 && !mine)) return;
+    if (composer ? !cited && !(button && /[“"…]/.test(el.textContent)) : !cited) return;
+    const above = composer ? Infinity : depth(el) - 4;
+    // The original of something quoted here is not a quote: clicking it leads nowhere.
+    if (mine && !line && !composer && !target.closest(QUOTE) && !findText(mine.text, above) && Math.abs(area.scrollTop - mine.top) < area.clientHeight) return;
+    void goBackTo(mine ?? { text }, above).then((found) => {
+      if (found) return;
+      tell("Não achei o trecho.", [`scroll-lock-and-mic 13.0`, `citação ${cited}, lembrada ${Boolean(mine)}, caixa ${composer}, letras ${text.length}`, `clique ${[target, target.parentElement, target.parentElement?.parentElement, target.parentElement?.parentElement?.parentElement].map(describe).join(" < ")}`, `área ${describe(area)} ${area.scrollHeight}/${area.clientHeight}, filhos ${area.children.length}`].join("\n"));
+    });
+  }, true);
   const quoteAndTalk = (e) => {
     e.stopPropagation();
     const selection = getSelection();
     if (!selection.rangeCount) return;
     const range = selection.getRangeAt(0).cloneRange();
     const quoted = plain(String(selection));
+    remember();
     openPop(range, quoted);
     removeMic();
   };
