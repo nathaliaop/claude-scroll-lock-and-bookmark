@@ -4,7 +4,7 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, and clicking a quote takes you back to it.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      16.0
+// @version      17.0
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @run-at       document-start
@@ -154,7 +154,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-mic 16.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-mic 17.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell("A página pulou.", report, ["↩ Voltar", () => {
         goTo(was.top);
         pin();
@@ -539,6 +539,27 @@
     }
     return null;
   };
+  /** Paints over the passage for a moment. It is on top of the page and not in it, so a redraw does not take it away. */
+  const flash = (el, text, above) => {
+    document.getElementById("scroll-lock-flash")?.remove();
+    const paint = document.createElement("div");
+    paint.id = "scroll-lock-flash";
+    paint.style.cssText = "position:fixed;z-index:2147483646;pointer-events:none;border-radius:6px;background:rgb(90 150 255)";
+    document.body.append(paint);
+    const start = performance.now();
+    const frame = () => {
+      const gone = (performance.now() - start) / 2000;
+      if (gone >= 1 || !area?.isConnected) return paint.remove();
+      if (!el?.isConnected) el = findText(text, above);
+      const box = el?.getBoundingClientRect();
+      const view = area.getBoundingClientRect();
+      const top = box ? Math.max(box.top - 3, view.top) : 0;
+      const height = box ? Math.min(box.bottom + 3, view.bottom) - top : 0;
+      Object.assign(paint.style, { display: height > 0 ? "block" : "none", left: `${(box?.left ?? 0) - 6}px`, width: `${(box?.width ?? 0) + 12}px`, top: `${top}px`, height: `${Math.max(0, height)}px`, opacity: `${0.4 * Math.min(1, 1.35 * (1 - gone))}` });
+      requestAnimationFrame(frame);
+    };
+    frame();
+  };
   const goBackTo = async ({ text, top }, above) => {
     const turn = ++going;
     const moved = hands;
@@ -570,6 +591,7 @@
       pin();
       return false;
     }
+    flash(el, text, above);
     // Twice: what is drawn on the way changes the heights.
     for (let i = 0; i < 2; i++) {
       goTo(depth(el) - area.getBoundingClientRect().top - Math.min(area.clientHeight, innerHeight) * 0.3);
@@ -577,7 +599,6 @@
       if (over()) return true;
       if (!el.isConnected) el = findText(text, above) ?? el;
     }
-    el.animate([{ backgroundColor: "rgb(90 150 255 / .45)" }, { backgroundColor: "transparent" }], { duration: 1800 });
     pin();
     return true;
   };
@@ -608,7 +629,7 @@
     if (mine && !line && !composer && !target.closest(QUOTE) && !findText(mine.text, above) && Math.abs(area.scrollTop - mine.top) < area.clientHeight) return;
     void goBackTo(mine ?? { text }, above).then((found) => {
       if (found) return;
-      tell("Não achei o trecho.", [`scroll-lock-and-mic 16.0`, `citação ${cited}, lembrada ${Boolean(mine)}, caixa ${composer}, letras ${text.length}`, `clique ${[target, target.parentElement, target.parentElement?.parentElement, target.parentElement?.parentElement?.parentElement].map(describe).join(" < ")}`, `área ${describe(area)} ${area.scrollHeight}/${area.clientHeight}, filhos ${area.children.length}`].join("\n"));
+      tell("Não achei o trecho.", [`scroll-lock-and-mic 17.0`, `citação ${cited}, lembrada ${Boolean(mine)}, caixa ${composer}, letras ${text.length}`, `clique ${[target, target.parentElement, target.parentElement?.parentElement, target.parentElement?.parentElement?.parentElement].map(describe).join(" < ")}`, `área ${describe(area)} ${area.scrollHeight}/${area.clientHeight}, filhos ${area.children.length}`].join("\n"));
     });
   }, true);
   const quoteAndTalk = (e) => {
@@ -633,7 +654,7 @@
     const others = [...document.querySelectorAll('[title="Citar e falar"]')].filter((el) => !added.some((mine) => mine.contains(el)));
     if (warned || !others.length) return;
     warned = true;
-    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 16.0.", "scroll-lock-and-mic 16.0: outra cópia ligada");
+    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 17.0.", "scroll-lock-and-mic 17.0: outra cópia ligada");
   };
   const placeMic = () => {
     lookForAnother();
