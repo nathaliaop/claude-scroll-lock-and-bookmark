@@ -1,0 +1,21 @@
+# Claude: scroll lock and mic
+
+A userscript for Claude on the web (claude.ai).
+
+- **Scroll lock**: the page stays where you are reading when you send a message. It only scrolls when you do.
+- **Mic**: highlight a passage and click the microphone next to "Quote". Talk, press Enter, and the quote and your words go to the text box. Esc cancels.
+
+## Install
+
+1. Install [Tampermonkey](https://www.tampermonkey.net/). In Chrome, also turn on "Allow User Scripts" in the extension's details.
+2. Open [the script](https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js) and click **Install**.
+3. Reload Claude.
+
+Updates arrive by themselves.
+
+## Good to know
+
+- The script stores nothing and sends nothing itself. Speech is recognized by your browser, and Chrome sends the audio to Google for that.
+- It listens in Brazilian Portuguese. To change it, edit `LANGUAGE` in the script. Its few messages are in Portuguese too.
+- It depends on how Claude's page is built, so a change there can break it.
+- This is a personal project, not made by Anthropic.

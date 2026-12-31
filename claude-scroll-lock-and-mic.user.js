@@ -1,0 +1,519 @@
+// ==UserScript==
+// @name         Claude: scroll lock and mic
+// @namespace    https://github.com/nathaliaop/claude-scroll-lock-and-mic
+// @description  The page stays where you are when you send a message, and you can reply to a highlighted passage by voice.
+// @match        https://claude.ai/*
+// @match        https://*.claude.ai/*
+// @version      12.0
+// @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
+// @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
+// @run-at       document-start
+// @grant        none
+// ==/UserScript==
+// Keeps nothing. Holds the scroll and, only while the little voice window is open, uses the browser's own speech recognition.
+(() => {
+  "use strict";
+  const BY_HAND = 600; // ms after you scroll in which the movement is yours
+  let area = null; // what scrolls
+  let anchor = null; // the text you are reading
+  let anchorTop = 0; // its height on the screen
+  let areaTop = 0;
+  let pinned = false;
+  let settling = false;
+  let handUntil = 0;
+  let dragging = false;
+  let path = location.pathname;
+
+  const scrolls = (el) => el.scrollHeight > el.clientHeight + 50 && (el === document.scrollingElement || /auto|scroll|overlay/.test(getComputedStyle(el).overflowY));
+  const areaOf = (el) => {
+    for (; el instanceof Element; el = el.parentElement) if (el.clientHeight > innerHeight * 0.4 && scrolls(el)) return el;
+    return null;
+  };
+  const EDITOR = "textarea, [contenteditable]:not([contenteditable='false'])";
+  /** A button near where you write: send, reply, comment. */
+  const nearEditor = (el) => {
+    for (let up = 0; el instanceof Element && up < 8 && el !== area && el.clientHeight < innerHeight * 0.4; up++, el = el.parentElement) if (el.matches(EDITOR) || el.querySelector(EDITOR)) return true;
+    return false;
+  };
+
+  /** The whole text box with its buttons, however deep they are. */
+  const inBox = (el, y) => {
+    const box = [...document.querySelectorAll(EDITOR)].filter((b) => b.getClientRects().length).pop();
+    if (!box) return false;
+    let whole = box;
+    while (whole.parentElement && whole.parentElement !== document.body && !whole.parentElement.contains(area ?? document.body) && whole.parentElement.clientHeight < innerHeight * 0.5) whole = whole.parentElement;
+    return whole.contains(el) || (y !== undefined && y > box.getBoundingClientRect().top - 4 && !area?.contains(el));
+  };
+
+  // While held, the page cannot scroll by itself. Only you can.
+  const raw = { top: Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop"), to: Element.prototype.scrollTo, by: Element.prototype.scrollBy, scroll: Element.prototype.scroll, into: Element.prototype.scrollIntoView, winTo: window.scrollTo, winBy: window.scrollBy, winScroll: window.scroll };
+  const held = () => pinned && !settling && !dragging && area?.isConnected;
+  const goTo = (top) => raw.to.call(area, { top, behavior: "instant" });
+  Object.defineProperty(Element.prototype, "scrollTop", {
+    ...raw.top,
+    set(value) {
+      note("scrollTop=", this);
+      if (!(held() && this === area)) raw.top.set.call(this, value);
+    },
+  });
+  for (const [name, original] of [["scrollTo", raw.to], ["scrollBy", raw.by], ["scroll", raw.scroll]])
+    Element.prototype[name] = function (...args) {
+      note(name, this);
+      if (!(held() && this === area)) return original.apply(this, args);
+    };
+  Element.prototype.scrollIntoView = function (...args) {
+    note("scrollIntoView", this);
+    if (!(held() && area !== this && area.contains(this))) return raw.into.apply(this, args);
+  };
+  for (const [name, original] of [["scrollTo", raw.winTo], ["scrollBy", raw.winBy], ["scroll", raw.winScroll]])
+    window[name] = (...args) => {
+      if (!(held() && area === document.scrollingElement)) return original.apply(window, args);
+    };
+
+  /** The conversation: what scrolls above the text box. The sidebar and side panels do not count. */
+  const mainArea = () => {
+    const box = [...document.querySelectorAll(EDITOR)].filter((b) => b.getClientRects().length && b.getBoundingClientRect().width > 150).pop();
+    if (!box) return areaOf(document.elementFromPoint(innerWidth / 2, innerHeight * 0.35));
+    const r = box.getBoundingClientRect();
+    for (const at of [0.35, 0.2, 0.5, 0.7]) {
+      const found = document.elementsFromPoint(r.left + r.width / 2, r.top * at).map(areaOf).find(Boolean);
+      if (found) return found;
+    }
+    return null;
+  };
+  /** About to write or send: holds the conversation where it is, even if you last touched something else. */
+  const holdHere = (sending = false) => {
+    const main = mainArea();
+    // When sending, hold at once, even if you have just scrolled or clicked something.
+    if (main && (main !== area || (sending && settling))) {
+      area = main;
+      pin();
+    } else if (!pinned && !settling) pin();
+  };
+
+  // If the page still jumps after sending, tells what happened, with no text from the conversation.
+  const notes = [];
+  let watching = 0;
+  const describe = (el) => (el ? `${el.tagName}.${String(el.className?.baseVal ?? el.className ?? "").slice(0, 60)}` : "nada");
+  const note = (what, el) => {
+    if (performance.now() > watching || notes.length > 40) return;
+    const from = (new Error().stack ?? "").split("\n").slice(3, 6).map((l) => l.trim().replace(/https?:\/\/\S*\/([^/\s]+)/, "$1").slice(0, 70)).join(" < ");
+    notes.push(`${what} ${el === area ? "[conversa]" : describe(el)} | ${from}`);
+  };
+  /** What is written in the middle of the screen now. Only to compare, it never leaves here. */
+  const inView = () => {
+    if (!area?.isConnected) return "";
+    const r = area.getBoundingClientRect();
+    const el = document.elementsFromPoint(r.left + r.width / 2, Math.max(r.top, 0) + Math.min(r.height, innerHeight) * 0.35).find((e) => area.contains(e) && e !== area && e.clientHeight < innerHeight * 0.6);
+    return el ? el.textContent.trim().slice(0, 60) : "";
+  };
+  const tell = (text, report, ...more) => {
+    document.getElementById("scroll-lock-notice")?.remove();
+    const box = document.createElement("div");
+    box.id = "scroll-lock-notice";
+    box.style.cssText = "position:fixed;left:12px;bottom:12px;z-index:2147483647;display:flex;gap:8px;align-items:center;padding:8px 12px;border-radius:10px;background:#fff;color:#141413;border:1px solid #dedcd4;font:13px sans-serif;box-shadow:0 2px 10px rgb(0 0 0/.2)";
+    const button = ([name, act]) => {
+      const b = document.createElement("div");
+      b.textContent = name;
+      b.style.cssText = "cursor:pointer;font-weight:600;padding:4px 6px";
+      b.addEventListener("click", () => {
+        box.remove();
+        act();
+      });
+      return b;
+    };
+    box.append(text, ...[...more, ["Copiar o que houve", () => void navigator.clipboard.writeText(report)], ["✕", () => {}]].map(button));
+    document.body.append(box);
+  };
+  let hands = 0;
+  const afterSending = () => {
+    const now = performance.now();
+    if (now < watching) return;
+    watching = now + 4000;
+    notes.length = 0;
+    const was = { view: inView(), top: area?.scrollTop, area, hands, max: area ? area.scrollHeight - area.clientHeight : 0 };
+    setTimeout(() => {
+      if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
+      if (inView() === was.view) return;
+      const report = [`scroll-lock-and-mic 12.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      tell("A página pulou.", report, ["↩ Voltar", () => {
+        goTo(was.top);
+        pin();
+      }]);
+    }, 4000);
+  };
+
+  const byHand = (target, ms = BY_HAND) => {
+    const found = target instanceof Element ? areaOf(target) : null;
+    if (found) area = found;
+    if (!area) return;
+    handUntil = performance.now() + ms;
+    settling = true;
+  };
+  /** Marks the text in the middle of the screen. */
+  const pin = () => {
+    settling = false;
+    pinned = false;
+    anchor = null;
+    if (!area?.isConnected) return;
+    const box = area === document.scrollingElement ? { left: 0, top: 0, width: innerWidth, height: innerHeight } : area.getBoundingClientRect();
+    for (const at of [0.35, 0.25, 0.5, 0.15, 0.6]) {
+      const el = document.elementsFromPoint(box.left + box.width / 2, box.top + box.height * at).find((e) => area.contains(e) && e !== area && e.clientHeight < area.scrollHeight / 2 && !nearEditor(e));
+      if (!el) continue;
+      anchor = el;
+      anchorTop = el.getBoundingClientRect().top;
+      areaTop = area.scrollTop;
+      pinned = true;
+      return;
+    }
+    // No text to mark: hold only the height.
+    areaTop = area.scrollTop;
+    pinned = true;
+  };
+  /** The same text after a redraw: the one nearest to where it was. */
+  const sameAgain = () => {
+    const says = anchor.textContent;
+    if (says.trim().length < 8) return null;
+    const off = (el) => Math.abs(el.getBoundingClientRect().top - anchorTop);
+    return [...area.querySelectorAll(anchor.tagName)].filter((el) => el.textContent === says && el.getClientRects().length).sort((a, b) => off(a) - off(b))[0] ?? null;
+  };
+  const keep = () => {
+    if (path !== location.pathname) {
+      path = location.pathname;
+      pinned = settling = false;
+      area = anchor = null;
+    }
+    if (settling && !dragging && performance.now() > handUntil) pin();
+    if (pinned && !settling && !dragging) {
+      if (!area.isConnected) {
+        // The page was rebuilt: find the new area and go back to the same height.
+        const next = areaOf(document.elementFromPoint(innerWidth / 2, innerHeight * 0.35));
+        if (next) {
+          area = next;
+          goTo(areaTop);
+          pin();
+        }
+      } else if (!anchor) {
+        if (Math.abs(area.scrollTop - areaTop) > 1) goTo(areaTop);
+      } else if (anchor.isConnected && anchor.getClientRects().length) {
+        const moved = anchor.getBoundingClientRect().top - anchorTop;
+        if (Math.abs(moved) > 1) {
+          goTo(area.scrollTop + moved);
+          areaTop = area.scrollTop;
+        }
+      } else {
+        // That text was redrawn: go back to the height and mark it again.
+        goTo(areaTop);
+        const again = sameAgain();
+        if (again) anchor = again;
+        else pin();
+      }
+    }
+    requestAnimationFrame(keep);
+  };
+
+  addEventListener("wheel", (e) => (hands++, byHand(e.target)), { capture: true, passive: true });
+  addEventListener("touchmove", (e) => (hands++, byHand(e.target, 1500)), { capture: true, passive: true });
+  addEventListener("pointerdown", (e) => {
+    if (!e.isTrusted || !(e.target instanceof Element)) return;
+    if (nearEditor(e.target) || inBox(e.target, e.clientY)) {
+      const button = Boolean(e.target.closest("button, [role=button]"));
+      holdHere(button);
+      if (button) afterSending();
+      return;
+    }
+    const box = e.target.getBoundingClientRect();
+    if (areaOf(e.target) === e.target && e.clientX > box.left + e.target.clientWidth) {
+      dragging = true;
+      byHand(e.target);
+    } else if (e.target.closest("button, a, summary, [role=button]")) byHand(e.target, 1200); // opening something, or "jump to the end"
+  }, true);
+  addEventListener("pointerup", () => {
+    if (dragging) handUntil = performance.now() + 200;
+    dragging = false;
+  }, true);
+  addEventListener("keydown", (e) => {
+    const writing = e.target instanceof Element && e.target.closest(EDITOR);
+    if (writing) {
+      const sending = e.key === "Enter" && !e.shiftKey;
+      holdHere(sending);
+      if (sending) afterSending();
+    }
+    else if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(e.key)) byHand(area ?? document.elementFromPoint(innerWidth / 2, innerHeight / 2));
+  }, true);
+  requestAnimationFrame(keep);
+
+  // The microphone next to "Quote": you talk in a little window near the passage, then the quote and your words go to the text box.
+  const LANGUAGE = "pt-BR"; // the language you speak
+  const plain = (text) => text.replace(/\s+/g, " ").trim();
+  const editorNow = () => {
+    const at = document.activeElement?.closest?.(EDITOR);
+    return at && seen(at) ? at : [...document.querySelectorAll(EDITOR)].filter(seen).pop();
+  };
+  const seen = (el) => el.getClientRects().length > 0;
+  const quoteButton = () => [...document.querySelectorAll("button, [role=button], [role=menuitem]")].find((b) => /^(quote|citar)$/i.test((b.textContent.trim() || b.getAttribute("aria-label") || "").trim()) && seen(b));
+  const drawMic = () => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: 16, height: 16, fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round" })) svg.setAttribute(k, v);
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    path.setAttribute("d", "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21");
+    svg.append(path);
+    return svg;
+  };
+  const make = (css, ...inside) => {
+    const el = document.createElement("div");
+    el.style.cssText = css;
+    el.append(...inside);
+    return el;
+  };
+  let quotes = 0; // how many quotes this message already has
+  let closePop = null;
+  const openPop = (range, quoted) => {
+    closePop?.();
+    const page = getComputedStyle(document.body);
+    const rgb = page.color.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0];
+    const dark = /^rgb/.test(page.color) ? rgb[0] + rgb[1] + rgb[2] > 380 : matchMedia("(prefers-color-scheme: dark)").matches;
+    const [back, ink, dim, rim, blue, blueBack] = dark ? ["#30302e", "#faf9f5", "#b0aea5", "#55544f", "#a9c6ff", "#2f3d57"] : ["#fff", "#141413", "#73726c", "#dedcd4", "#2c55a8", "#e6edfb"];
+    const extract = make(`border-left:2px solid ${rim};padding-left:9px;color:${dim};display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden`, quoted);
+    const said = make("flex:1;min-width:0;max-height:160px;overflow:auto;overflow-wrap:anywhere;align-self:center");
+    const button = make("flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:6px;cursor:pointer", drawMic());
+    button.title = "Terminar";
+    const pop = make(`position:fixed;z-index:2147483647;box-sizing:border-box;width:min(322px,calc(100vw - 16px));padding:11px 16px;border:1px solid ${rim};border-radius:14px;background:${back};color:${ink};box-shadow:0 4px 18px rgb(0 0 0/.16);font:15px/1.35 ${page.fontFamily}`, extract, make("display:flex;align-items:flex-end;gap:8px;margin-top:8px", said, button));
+    pop.setAttribute("aria-label", "Pergunta por voz");
+    for (const type of ["pointerdown", "mousedown"]) pop.addEventListener(type, (e) => e.preventDefault()); // the cursor stays in the text box
+
+    let on = false;
+    let ending = false;
+    let trouble = "";
+    let sure = ""; // what has been understood
+    let maybe = ""; // what may still change
+    let heard = null;
+    let last = range.getBoundingClientRect();
+    const spoken = () => {
+      const text = `${sure} ${maybe}`.replace(/\s+/g, " ").trim();
+      return text.charAt(0).toUpperCase() + text.slice(1);
+    };
+    const TROUBLE = { "not-allowed": "O navegador não deixou usar o microfone. Clique no ícone à esquerda do endereço e permita.", "service-not-allowed": "Este navegador não deixa usar o reconhecimento de voz dele.", "audio-capture": "Não achei um microfone neste computador.", network: "O reconhecimento de voz do navegador está sem conexão." };
+    const start = () => {
+      const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+      if (!Recognition) return void (trouble = "Este navegador não tem reconhecimento de voz. No Chrome tem.");
+      trouble = "";
+      on = true;
+      heard = new Recognition();
+      heard.lang = LANGUAGE;
+      heard.continuous = true;
+      heard.interimResults = true;
+      const before = sure;
+      heard.onresult = (e) => {
+        const all = [...e.results];
+        const join = (some) => some.map((r) => r[0].transcript.trim()).join(" ");
+        sure = `${before} ${join(all.filter((r) => r.isFinal))}`.trim();
+        maybe = join(all.filter((r) => !r.isFinal));
+      };
+      heard.onerror = (e) => {
+        if (!TROUBLE[e.error]) return; // silence, for example
+        trouble = TROUBLE[e.error];
+        on = false;
+      };
+      // It stops by itself after a silence: keep listening until you finish.
+      heard.onend = () => {
+        if (!on || ending || !pop.isConnected) return;
+        sure = `${sure} ${maybe}`.trim();
+        maybe = "";
+        setTimeout(() => on && !ending && pop.isConnected && start(), 100);
+      };
+      heard.start();
+    };
+    const type = (text) => {
+      const box = editorNow();
+      if (!box || !text) return;
+      box.focus();
+      const old = ("value" in box ? box.value : box.textContent).trim();
+      if ("value" in box) box.setSelectionRange(box.value.length, box.value.length);
+      else {
+        getSelection().selectAllChildren(box);
+        getSelection().collapseToEnd();
+      }
+      // With more than one quote, each answer says which one it belongs to.
+      quotes = old && quotes ? quotes + 1 : 1;
+      if (quotes > 1) {
+        if ("value" in box) document.execCommand("insertText", false, "\n");
+        else document.execCommand("insertParagraph");
+        const now = "value" in box ? box.value : box.innerText;
+        document.execCommand("insertText", false, `${/\n\s*$/.test(now) ? "" : " "}[${quotes}ª citação] ${text}`);
+      } else document.execCommand("insertText", false, (old && "value" in box ? " " : "") + text);
+    };
+    // Quotes right away with the real "Quote" button, but the quote only shows in the text box when you finish.
+    let chip = null;
+    let cited = false;
+    const start20 = quoted.slice(0, 12);
+    const watch = new MutationObserver((changes) => {
+      for (const node of changes.flatMap((c) => [...c.addedNodes])) {
+        if (chip?.isConnected || !(node instanceof HTMLElement) || pop.contains(node) || area?.contains(node) || node.closest("[contenteditable]:not([contenteditable='false'])") || !plain(node.textContent).includes(start20)) continue;
+        chip = node;
+        chip.style.setProperty("display", "none", "important");
+      }
+    });
+    const cite = () => {
+      const quote = quoteButton();
+      if (!quote) return;
+      cited = true;
+      watch.observe(document.body, { childList: true, subtree: true });
+      quote.click();
+    };
+    const showChip = () => {
+      watch.disconnect();
+      chip?.style.removeProperty("display");
+    };
+    /** Gave up: remove the quote with its own X. */
+    const dropChip = () => {
+      showChip();
+      if (chip?.isConnected) (chip.matches("button") ? chip : [...chip.querySelectorAll("button")].pop())?.click();
+    };
+    /** Done talking: the quote and your words go to the text box together. */
+    const finish = () => {
+      if (ending) return;
+      ending = true;
+      let sent = false;
+      const send = () => {
+        if (sent) return;
+        sent = true;
+        const text = spoken();
+        close();
+        if (!text) return dropChip();
+        showChip();
+        setTimeout(() => type(cited ? text : `“${quoted}” ${text}`), 50);
+      };
+      if (!on || !heard) return send();
+      // Wait for the last words, but not for long.
+      on = false;
+      heard.onend = send;
+      heard.stop();
+      setTimeout(send, 1500);
+    };
+    // Clicking again finishes.
+    button.addEventListener("click", () => (trouble && !spoken() ? start() : finish()));
+
+    const draw = () => {
+      if (!pop.isConnected) return;
+      const text = spoken();
+      const show = trouble || text || "Ouvindo…";
+      if (said.textContent !== show) {
+        said.textContent = show;
+        said.scrollTop = said.scrollHeight;
+      }
+      said.style.color = text && !trouble ? ink : dim;
+      button.style.background = on ? blueBack : "transparent";
+      button.style.color = on ? blue : dim;
+      const now = range.getBoundingClientRect();
+      if (now.height) last = now;
+      const { width, height } = pop.getBoundingClientRect();
+      const above = last.top - height - 8;
+      pop.style.top = `${Math.max(8, Math.min(innerHeight - height - 8, above >= 8 ? above : last.bottom + 8))}px`;
+      pop.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, last.left + last.width / 2 - width / 2))}px`;
+      requestAnimationFrame(draw);
+    };
+    const outside = (e) => {
+      if (e.isTrusted && !pop.contains(e.target)) finish();
+    };
+    // Enter finishes, Esc gives up.
+    const keys = (e) => {
+      if (!e.isTrusted || !["Escape", "Enter"].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Enter") finish();
+      else {
+        close();
+        dropChip();
+      }
+    };
+    const close = () => {
+      pop.remove();
+      on = false;
+      heard?.abort();
+      CSS.highlights?.delete("claude-trecho");
+      removeEventListener("pointerdown", outside, true);
+      removeEventListener("keydown", keys, true);
+      closePop = null;
+    };
+    closePop = close;
+    addEventListener("pointerdown", outside, true);
+    addEventListener("keydown", keys, true);
+    // The passage stays painted while you talk.
+    if (CSS.highlights && window.Highlight) {
+      if (!openPop.sheet) {
+        openPop.sheet = new CSSStyleSheet();
+        openPop.sheet.replaceSync("::highlight(claude-trecho){background-color:rgb(90 150 255/.4)}");
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, openPop.sheet];
+      }
+      CSS.highlights.set("claude-trecho", new Highlight(range));
+    }
+    cite();
+    getSelection().removeAllRanges();
+    document.body.append(pop);
+    start();
+    draw();
+  };
+  const quoteAndTalk = (e) => {
+    e.stopPropagation();
+    const selection = getSelection();
+    if (!selection.rangeCount) return;
+    const range = selection.getRangeAt(0).cloneRange();
+    const quoted = plain(String(selection));
+    openPop(range, quoted);
+    removeMic();
+  };
+  let added = []; // the divider and the microphone
+  const removeMic = () => {
+    for (const el of added) el.remove();
+    added = [];
+  };
+  const BUTTONS = "button, [role=button], [role=menuitem]";
+  const placeMic = () => {
+    const quote = String(getSelection()).trim() ? quoteButton() : null;
+    if (!quote || closePop) return removeMic();
+    // The part of the bar where "Quote" is, next to the other button.
+    let cell = quote;
+    for (let up = 0; up < 4 && cell.parentElement && cell.parentElement.querySelectorAll(BUTTONS).length < 2; up++) cell = cell.parentElement;
+    const row = cell.parentElement;
+    if (!row) return;
+    if (added.length && added.every((el) => el.parentElement === row)) return;
+    removeMic();
+
+    const face = document.createElement("div"); // looks like "Quote"
+    face.className = quote.className;
+    face.title = "Citar e falar";
+    Object.assign(face.style, { display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer", userSelect: "none" });
+    face.style.color = getComputedStyle(quote).color;
+    face.style.height = `${quote.getBoundingClientRect().height}px`;
+    face.style.boxSizing = "border-box";
+    face.append(drawMic());
+    for (const type of ["pointerdown", "mousedown"]) face.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); }); // the passage stays selected
+    face.addEventListener("click", quoteAndTalk);
+    let mic = face;
+    if (cell !== quote) {
+      mic = cell.cloneNode(false);
+      mic.removeAttribute("id");
+      mic.append(face);
+    }
+    // At the end of the bar, to leave the order of Claude's own buttons alone.
+    row.append(mic);
+    added = [mic];
+
+    // The same divider that separates the other two, or a thin line if there is none to copy.
+    const before = cell.previousElementSibling;
+    const line = (el, side) => el && parseFloat(getComputedStyle(el)[`border${side}Width`]) > 0;
+    if (line(mic, "Left") || line(face, "Left") || line(cell, "Right") || line(quote, "Right")) return;
+    let divider;
+    if (before && !before.matches(BUTTONS) && !before.querySelector(BUTTONS)) {
+      divider = before.cloneNode(true);
+      divider.removeAttribute("id");
+    } else {
+      divider = document.createElement("div");
+      divider.style.cssText = "width:1px;align-self:stretch;flex:none;background:currentColor;opacity:.2";
+    }
+    row.insertBefore(divider, mic);
+    added = [divider, mic];
+  };
+  setInterval(placeMic, 200);
+})();
