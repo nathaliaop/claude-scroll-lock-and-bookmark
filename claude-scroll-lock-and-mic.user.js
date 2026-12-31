@@ -4,7 +4,7 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, and clicking a quote takes you back to it.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      18.0
+// @version      19.0
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @run-at       document-start
@@ -62,22 +62,46 @@
   const raw = { top: Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop"), to: Element.prototype.scrollTo, by: Element.prototype.scrollBy, scroll: Element.prototype.scroll, into: Element.prototype.scrollIntoView, winTo: window.scrollTo, winBy: window.scrollBy, winScroll: window.scroll };
   // Right after sending, the last of a trackpad's glide is still moving: that much is yours, the page's own jumps are not.
   const held = () => (settling ? gliding && performance.now() < guardUntil : pinned) && !dragging && area?.isConnected;
+  /** The page draws only what it thinks is on the screen, and believes its own jump. Told that it did not move, it draws what is really there. */
+  let told = [];
+  let telling = false;
+  let lastWord = 0;
+  const tellWhereItIs = () => {
+    const here = area;
+    const tell = () => {
+      telling = false;
+      if (here?.isConnected) here.dispatchEvent(new Event("scroll"));
+    };
+    // Once more when it calms down: the page may only have made up its mind later.
+    clearTimeout(lastWord);
+    lastWord = setTimeout(tell, 200);
+    const now = performance.now();
+    told = told.filter((at) => at > now - 1000);
+    // A page that insists on every answer would never stop.
+    if (telling || told.length >= 12) return;
+    told.push(now);
+    telling = true;
+    queueMicrotask(tell); // before anything is painted
+  };
   const goTo = (top) => raw.to.call(area, { top, behavior: "instant" });
   Object.defineProperty(Element.prototype, "scrollTop", {
     ...raw.top,
     set(value) {
       note("scrollTop=", this);
       if (!(held() && this === area)) raw.top.set.call(this, value);
+      else tellWhereItIs();
     },
   });
   for (const [name, original] of [["scrollTo", raw.to], ["scrollBy", raw.by], ["scroll", raw.scroll]])
     Element.prototype[name] = function (...args) {
       note(name, this);
       if (!(held() && this === area)) return original.apply(this, args);
+      tellWhereItIs();
     };
   Element.prototype.scrollIntoView = function (...args) {
     note("scrollIntoView", this);
     if (!(held() && area !== this && area.contains(this))) return raw.into.apply(this, args);
+    tellWhereItIs();
   };
   for (const [name, original] of [["scrollTo", raw.winTo], ["scrollBy", raw.winBy], ["scroll", raw.winScroll]])
     window[name] = (...args) => {
@@ -154,7 +178,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-mic 18.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-mic 19.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell("A página pulou.", report, ["↩ Voltar", () => {
         goTo(was.top);
         pin();
@@ -312,6 +336,8 @@
     pop.setAttribute("aria-label", "Pergunta por voz");
     for (const type of ["pointerdown", "mousedown"]) pop.addEventListener(type, (e) => e.preventDefault()); // the cursor stays in the text box
 
+    const TALLEST = 250; // the window with a long speech in it
+    let side = null;
     let on = false;
     let ending = false;
     let trouble = "";
@@ -438,8 +464,11 @@
       const now = range.getBoundingClientRect();
       if (now.height) last = now;
       const { width, height } = pop.getBoundingClientRect();
+      // It keeps the side it opened on while it grows, unless there is no room left at all.
       const above = last.top - height - 8;
-      pop.style.top = `${Math.max(8, Math.min(innerHeight - height - 8, above >= 8 ? above : last.bottom + 8))}px`;
+      side ??= last.top - 8 >= TALLEST || last.top > innerHeight - last.bottom ? "above" : "below";
+      const top = side === "above" ? above : last.bottom + 8;
+      pop.style.top = `${Math.max(8, Math.min(innerHeight - height - 8, top))}px`;
       pop.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, last.left + last.width / 2 - width / 2))}px`;
       requestAnimationFrame(draw);
     };
@@ -654,7 +683,7 @@
     const others = [...document.querySelectorAll('[title="Citar e falar"]')].filter((el) => !added.some((mine) => mine.contains(el)));
     if (warned || !others.length) return;
     warned = true;
-    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 18.0.", "scroll-lock-and-mic 18.0: outra cópia ligada");
+    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 19.0.", "scroll-lock-and-mic 19.0: outra cópia ligada");
   };
   const placeMic = () => {
     lookForAnother();
