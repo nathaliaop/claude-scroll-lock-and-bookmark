@@ -4,7 +4,7 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, and clicking a quote takes you back to it.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      22.0
+// @version      23.0
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-mic.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-mic.user.js
 // @run-at       document-start
@@ -83,31 +83,76 @@
     telling = true;
     queueMicrotask(tell); // before anything is painted
   };
-  /** Nothing drawn in the lower part of the screen. */
-  const blankBelow = () => {
-    const box = area === document.scrollingElement ? { left: 0, top: 0, width: innerWidth, height: innerHeight } : area.getBoundingClientRect();
-    const bottom = Math.min(box.top + box.height, boxNow()?.getBoundingClientRect().top ?? innerHeight);
-    return [0.55, 0.65, 0.75, 0.85, 0.93].every((at) => {
-      const el = document.elementsFromPoint(box.left + box.width / 2, box.top + (bottom - box.top) * at).find((e) => area.contains(e));
-      return !el || el === area || !el.textContent.trim() || el.children.length > 0;
-    });
-  };
-  /** After sending, a list that woke up blank is moved by one pixel and back, which makes it draw. */
-  let waking = 0;
-  const wakeBlank = () => {
-    clearInterval(waking);
-    const until = performance.now() + 8000;
+  /** Something written or drawn at this point of the conversation, not only an empty box. */
+  const writtenAt = ([x, y]) =>
+    document.elementsFromPoint(x, y).some((e) => area?.contains(e) && e !== area && (/^(IMG|svg|CANVAS|VIDEO)$/.test(e.tagName) || [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())));
+  const frame = () => new Promise((done) => requestAnimationFrame(done));
+  let away = false; // moved for a moment to make the page draw
+  let watch = 0;
+  /**
+   * What you were reading has to stay on the screen after sending. If it goes, a still picture of it takes its place at once,
+   * and the page is moved behind it, a little and then a lot, until it draws again.
+   */
+  const watchView = async () => {
+    const mine = ++watch;
+    const box = area?.isConnected && area.getBoundingClientRect();
+    if (!box) return;
+    const bottom = Math.min(box.bottom, innerHeight, boxNow()?.getBoundingClientRect().top ?? innerHeight);
+    const top = Math.max(box.top, 0);
+    const points = [0.3, 0.4, 0.5, 0.6, 0.7].flatMap((x) => Array.from({ length: 16 }, (_, i) => [box.left + box.width * x, top + ((bottom - top) * (i + 0.5)) / 16])).filter(writtenAt);
+    if (points.length < 4) return;
+    const gone = () => points.filter((at) => !writtenAt(at)).length > points.length * 0.7;
+    const show = stillPicture(true);
+    const start = { hands, path: location.pathname, top: area.scrollTop, until: performance.now() + 12000 };
+    let hide = null;
+    let blankAt = 0;
     let tries = 0;
-    waking = setInterval(() => {
-      if (performance.now() > until || tries >= 20) return clearInterval(waking);
-      if (!held() || !blankBelow()) return;
-      tries++;
-      const top = area.scrollTop;
-      goTo(top > 0 ? top - 1 : top + 1);
+    const nudge = async (by) => {
+      if (!area?.isConnected) return;
+      const back = area.scrollTop;
+      away = true;
+      goTo(back >= by ? back - by : back + by);
       area.dispatchEvent(new Event("scroll"));
-      goTo(top);
-      area.dispatchEvent(new Event("scroll"));
-    }, 120);
+      if (by > 1) await frame();
+      if (by > 1) await frame();
+      if (area?.isConnected && hands === start.hands) {
+        goTo(back);
+        area.dispatchEvent(new Event("scroll"));
+      }
+      away = false;
+    };
+    const mineStill = () => mine === watch && hands === start.hands && location.pathname === start.path && performance.now() < start.until;
+    // Before each paint, so not even one white frame is seen.
+    const look = () => {
+      if (hide || away || !mineStill() || settling || !gone()) return;
+      hide = show();
+      blankAt = performance.now();
+    };
+    const changes = new MutationObserver(look);
+    changes.observe(document.body, { childList: true, subtree: true });
+    while (mineStill()) {
+      look();
+      if (hide) {
+        if (!gone()) {
+          hide();
+          hide = null;
+          tries = 0;
+        } else if (performance.now() - blankAt > 3000) {
+          // Nothing helped: better the page's own way than a white one.
+          const report = [`scroll-lock-and-mic 23.0`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
+          pinned = settling = false;
+          anchor = null;
+          if (area?.isConnected) goTo(area.scrollHeight);
+          tell("A tela ficou branca.", report);
+          break;
+        } else {
+          await nudge(tries++ < 4 ? 1 : area ? area.clientHeight * (tries % 2 ? 1 : 3) : 1);
+        }
+      }
+      await frame();
+    }
+    changes.disconnect();
+    hide?.();
   };
   const goTo = (top) => raw.to.call(area, { top, behavior: "instant" });
   Object.defineProperty(Element.prototype, "scrollTop", {
@@ -197,7 +242,7 @@
   let going = 0; // changes when a trip to a quote is no longer wanted
   const afterSending = () => {
     const now = performance.now();
-    wakeBlank();
+    void watchView();
     if (now < watching) return;
     watching = now + 4000;
     notes.length = 0;
@@ -205,7 +250,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-mic 22.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-mic 23.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell("A página pulou.", report, ["↩ Voltar", () => {
         goTo(was.top);
         pin();
@@ -261,7 +306,7 @@
       area = anchor = null;
     }
     if (settling && !dragging && performance.now() > handUntil) pin();
-    if (pinned && !settling && !dragging) {
+    if (pinned && !settling && !dragging && !away) {
       if (!area.isConnected) {
         // The page was rebuilt: find the new area and go back to the same height.
         const next = areaOf(document.elementFromPoint(innerWidth / 2, innerHeight * 0.35));
@@ -639,9 +684,9 @@
     };
     frame();
   };
-  /** A still picture of the conversation, over it, so looking for a passage does not show as scrolling. */
-  const coverUp = () => {
-    if (area === document.scrollingElement) return () => {};
+  /** A still picture of the conversation, over it, so looking for a passage does not show as scrolling. `unseen` by whoever asks what is under a point. */
+  const stillPicture = (unseen = false) => {
+    if (area === document.scrollingElement) return () => () => {};
     const box = area.getBoundingClientRect();
     const style = getComputedStyle(area);
     let back = area;
@@ -650,14 +695,18 @@
     // Two things with one id would confuse the page.
     for (const el of [still, ...still.querySelectorAll("[id]")]) el.removeAttribute("id");
     still.setAttribute("aria-hidden", "true");
-    still.style.cssText += `;position:fixed!important;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px;margin:0;z-index:2147483000;max-width:none;max-height:none;cursor:progress;font:${style.font};color:${style.color};background:${back ? getComputedStyle(back).backgroundColor : "#fff"}`;
+    still.style.cssText += `;position:fixed!important;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px;margin:0;z-index:2147483000;max-width:none;max-height:none;cursor:progress;pointer-events:${unseen ? "none" : "auto"};font:${style.font};color:${style.color};background:${back ? getComputedStyle(back).backgroundColor : "#fff"}`;
     // What floats over the conversation, such as the text box, stays on top.
     const front = boxNow()?.getBoundingClientRect();
     if (front && front.top < box.bottom && front.top > box.top) still.style.clipPath = `inset(0 0 ${box.bottom - front.top}px 0)`;
-    document.body.append(still);
-    raw.top.set.call(still, area.scrollTop);
-    return () => still.remove();
+    const top = area.scrollTop;
+    return () => {
+      document.body.append(still);
+      raw.top.set.call(still, top);
+      return () => still.remove();
+    };
   };
+  const coverUp = () => stillPicture()();
   const goBackTo = async ({ text, top }, above) => {
     const turn = ++going;
     const moved = hands;
@@ -761,7 +810,7 @@
     const others = [...document.querySelectorAll('[title="Citar e falar"]')].filter((el) => !added.some((mine) => mine.contains(el)));
     if (warned || !others.length) return;
     warned = true;
-    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 22.0.", "scroll-lock-and-mic 22.0: outra cópia ligada");
+    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 23.0.", "scroll-lock-and-mic 23.0: outra cópia ligada");
   };
   const placeMic = () => {
     lookForAnother();
