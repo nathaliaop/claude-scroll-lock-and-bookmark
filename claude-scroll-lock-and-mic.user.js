@@ -4,7 +4,7 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, and clicking a quote takes you back to it.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      13.0
+// @version      14.0
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @run-at       document-start
@@ -22,6 +22,10 @@
   let settling = false;
   let handUntil = 0;
   let dragging = false;
+  let gliding = false; // moving by wheel or finger, not by a click
+  let guardUntil = 0; // for a while after sending
+  let says = ""; // what the marked text says
+  let lostAt = 0; // since when the marked text is gone
   let path = location.pathname;
 
   const scrolls = (el) => el.scrollHeight > el.clientHeight + 50 && (el === document.scrollingElement || /auto|scroll|overlay/.test(getComputedStyle(el).overflowY));
@@ -36,9 +40,15 @@
     return false;
   };
 
+  /** The text box you write in, or the last one on the page. A comment box in a side panel does not count unless you are in it. */
+  const boxNow = () => {
+    const all = [...document.querySelectorAll(EDITOR)].filter((b) => b.getClientRects().length && b.getBoundingClientRect().width > 150);
+    const mine = document.activeElement?.closest?.(EDITOR);
+    return all.includes(mine) ? mine : all.pop();
+  };
   /** The whole text box with its buttons, however deep they are. */
   const inBox = (el, y) => {
-    const box = [...document.querySelectorAll(EDITOR)].filter((b) => b.getClientRects().length).pop();
+    const box = boxNow();
     if (!box) return false;
     let whole = box;
     while (whole.parentElement && whole.parentElement !== document.body && !whole.parentElement.contains(area ?? document.body) && whole.parentElement.clientHeight < innerHeight * 0.5) whole = whole.parentElement;
@@ -47,7 +57,8 @@
 
   // While held, the page cannot scroll by itself. Only you can.
   const raw = { top: Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop"), to: Element.prototype.scrollTo, by: Element.prototype.scrollBy, scroll: Element.prototype.scroll, into: Element.prototype.scrollIntoView, winTo: window.scrollTo, winBy: window.scrollBy, winScroll: window.scroll };
-  const held = () => pinned && !settling && !dragging && area?.isConnected;
+  // Right after sending, the last of a trackpad's glide is still moving: that much is yours, the page's own jumps are not.
+  const held = () => (settling ? gliding && performance.now() < guardUntil : pinned) && !dragging && area?.isConnected;
   const goTo = (top) => raw.to.call(area, { top, behavior: "instant" });
   Object.defineProperty(Element.prototype, "scrollTop", {
     ...raw.top,
@@ -72,7 +83,7 @@
 
   /** The conversation: what scrolls above the text box. The sidebar and side panels do not count. */
   const mainArea = () => {
-    const box = [...document.querySelectorAll(EDITOR)].filter((b) => b.getClientRects().length && b.getBoundingClientRect().width > 150).pop();
+    const box = boxNow();
     if (!box) return areaOf(document.elementFromPoint(innerWidth / 2, innerHeight * 0.35));
     const r = box.getBoundingClientRect();
     for (const at of [0.35, 0.2, 0.5, 0.7]) {
@@ -85,7 +96,10 @@
   const holdHere = (sending = false) => {
     const main = mainArea();
     // When sending, hold at once, even if you have just scrolled or clicked something.
-    if (sending) going++;
+    if (sending) {
+      going++;
+      guardUntil = performance.now() + 8000;
+    }
     if (main && (main !== area || (sending && settling))) {
       area = main;
       pin();
@@ -137,7 +151,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-mic 13.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-mic 14.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell("A página pulou.", report, ["↩ Voltar", () => {
         goTo(was.top);
         pin();
@@ -145,24 +159,32 @@
     }, 4000);
   };
 
-  const byHand = (target, ms = BY_HAND) => {
+  const byHand = (target, ms = BY_HAND, glide = false) => {
+    gliding = glide;
     const found = target instanceof Element ? areaOf(target) : null;
     if (found) area = found;
     if (!area) return;
     handUntil = performance.now() + ms;
     settling = true;
   };
+  /** What sticks to the screen does not tell where the page is. */
+  const stuck = (el) => {
+    for (; el && el !== area; el = el.parentElement) if (/sticky|fixed/.test(getComputedStyle(el).position)) return true;
+    return false;
+  };
   /** Marks the text in the middle of the screen. */
   const pin = () => {
+    lostAt = 0;
     settling = false;
     pinned = false;
     anchor = null;
     if (!area?.isConnected) return;
     const box = area === document.scrollingElement ? { left: 0, top: 0, width: innerWidth, height: innerHeight } : area.getBoundingClientRect();
     for (const at of [0.35, 0.25, 0.5, 0.15, 0.6]) {
-      const el = document.elementsFromPoint(box.left + box.width / 2, box.top + box.height * at).find((e) => area.contains(e) && e !== area && e.clientHeight < area.scrollHeight / 2 && !nearEditor(e));
+      const el = document.elementsFromPoint(box.left + box.width / 2, box.top + box.height * at).find((e) => area.contains(e) && e !== area && e.clientHeight < area.scrollHeight / 2 && !nearEditor(e) && !stuck(e));
       if (!el) continue;
       anchor = el;
+      says = el.textContent;
       anchorTop = el.getBoundingClientRect().top;
       areaTop = area.scrollTop;
       pinned = true;
@@ -174,7 +196,6 @@
   };
   /** The same text after a redraw: the one nearest to where it was. */
   const sameAgain = () => {
-    const says = anchor.textContent;
     if (says.trim().length < 8) return null;
     const off = (el) => Math.abs(el.getBoundingClientRect().top - anchorTop);
     return [...area.querySelectorAll(anchor.tagName)].filter((el) => el.textContent === says && el.getClientRects().length).sort((a, b) => off(a) - off(b))[0] ?? null;
@@ -197,25 +218,29 @@
         }
       } else if (!anchor) {
         if (Math.abs(area.scrollTop - areaTop) > 1) goTo(areaTop);
-      } else if (anchor.isConnected && anchor.getClientRects().length) {
+      } else if (anchor.isConnected && anchor.getClientRects().length && anchor.textContent.startsWith(says)) {
+        lostAt = 0;
         const moved = anchor.getBoundingClientRect().top - anchorTop;
         if (Math.abs(moved) > 1) {
           goTo(area.scrollTop + moved);
           areaTop = area.scrollTop;
         }
       } else {
-        // That text was redrawn: go back to the height and mark it again.
-        goTo(areaTop);
+        // That text was redrawn, or its place now says something else: look for it, and give it a moment to come back.
         const again = sameAgain();
+        lostAt ||= performance.now();
         if (again) anchor = again;
-        else pin();
+        else {
+          goTo(areaTop);
+          if (performance.now() - lostAt > 1500) pin();
+        }
       }
     }
     requestAnimationFrame(keep);
   };
 
-  addEventListener("wheel", (e) => (hands++, byHand(e.target)), { capture: true, passive: true });
-  addEventListener("touchmove", (e) => (hands++, byHand(e.target, 1500)), { capture: true, passive: true });
+  addEventListener("wheel", (e) => (hands++, byHand(e.target, BY_HAND, true)), { capture: true, passive: true });
+  addEventListener("touchmove", (e) => (hands++, byHand(e.target, 1500, true)), { capture: true, passive: true });
   addEventListener("pointerdown", (e) => {
     if (!e.isTrusted || !(e.target instanceof Element)) return;
     if (nearEditor(e.target) || inBox(e.target, e.clientY)) {
@@ -580,7 +605,7 @@
     if (mine && !line && !composer && !target.closest(QUOTE) && !findText(mine.text, above) && Math.abs(area.scrollTop - mine.top) < area.clientHeight) return;
     void goBackTo(mine ?? { text }, above).then((found) => {
       if (found) return;
-      tell("Não achei o trecho.", [`scroll-lock-and-mic 13.0`, `citação ${cited}, lembrada ${Boolean(mine)}, caixa ${composer}, letras ${text.length}`, `clique ${[target, target.parentElement, target.parentElement?.parentElement, target.parentElement?.parentElement?.parentElement].map(describe).join(" < ")}`, `área ${describe(area)} ${area.scrollHeight}/${area.clientHeight}, filhos ${area.children.length}`].join("\n"));
+      tell("Não achei o trecho.", [`scroll-lock-and-mic 14.0`, `citação ${cited}, lembrada ${Boolean(mine)}, caixa ${composer}, letras ${text.length}`, `clique ${[target, target.parentElement, target.parentElement?.parentElement, target.parentElement?.parentElement?.parentElement].map(describe).join(" < ")}`, `área ${describe(area)} ${area.scrollHeight}/${area.clientHeight}, filhos ${area.children.length}`].join("\n"));
     });
   }, true);
   const quoteAndTalk = (e) => {
