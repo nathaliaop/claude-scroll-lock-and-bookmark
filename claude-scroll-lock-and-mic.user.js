@@ -1,16 +1,16 @@
 // ==UserScript==
 // @name         Claude: scroll lock and mic
 // @namespace    https://github.com/nathaliaop/claude-scroll-lock-and-mic
-// @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, and clicking a quote takes you back to it.
+// @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, clicking a quote takes you back to it, and a bookmark keeps where you stopped reading.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      23.0
+// @version      24.0
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-mic.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-mic.user.js
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
-// Keeps nothing. Holds the scroll and, only while the little voice window is open, uses the browser's own speech recognition.
+// Keeps only where you stopped reading, in this browser. Holds the scroll and, only while the little voice window is open, uses the browser's own speech recognition.
 (() => {
   "use strict";
   // Installed twice: one is enough, two would fight over the page.
@@ -61,7 +61,11 @@
   // While held, the page cannot scroll by itself. Only you can.
   const raw = { top: Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop"), to: Element.prototype.scrollTo, by: Element.prototype.scrollBy, scroll: Element.prototype.scroll, into: Element.prototype.scrollIntoView, winTo: window.scrollTo, winBy: window.scrollBy, winScroll: window.scroll };
   // Right after sending, the last of a trackpad's glide is still moving: that much is yours, the page's own jumps are not.
-  const held = () => (settling ? gliding && performance.now() < guardUntil : pinned) && !dragging && area?.isConnected;
+  let trip = 0; // on the way to a quote or a bookmark: the page does not pull the other way
+  const held = () => (trip ? true : settling ? gliding && performance.now() < guardUntil : pinned) && !dragging && area?.isConnected;
+  const reached = (name, [first, second]) => (first && typeof first === "object" ? first.top : second) + (name === "scrollBy" ? area.scrollTop : 0);
+  /** On the way somewhere, what is drawn there changes the heights and the page makes up for it. That it may do, but not go to the end. */
+  const settles = (top) => trip && top < area.scrollHeight - area.clientHeight - 150;
   /** The page draws only what it thinks is on the screen, and believes its own jump. Told that it did not move, it draws what is really there. */
   let told = [];
   let telling = false;
@@ -139,7 +143,7 @@
           tries = 0;
         } else if (performance.now() - blankAt > 3000) {
           // Nothing helped: better the page's own way than a white one.
-          const report = [`scroll-lock-and-mic 23.0`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
+          const report = [`scroll-lock-and-mic 24.0`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
           pinned = settling = false;
           anchor = null;
           if (area?.isConnected) goTo(area.scrollHeight);
@@ -155,18 +159,60 @@
     hide?.();
   };
   const goTo = (top) => raw.to.call(area, { top, behavior: "instant" });
+  /**
+   * Where you scroll to has to be drawn too. If a good part of the screen stays empty, the page did not notice where it is:
+   * it is told, and then moved a little and back, a few times. Where the page left a blank on purpose, that changes nothing.
+   */
+  let lastTop = -1;
+  let movedAt = 0;
+  let tries = 0;
+  const drawHere = async () => {
+    if (!area?.isConnected || away || trip || dragging) return;
+    const top = area.scrollTop;
+    const now = performance.now();
+    if (Math.abs(top - lastTop) > 1) [lastTop, movedAt, tries] = [top, now, 0];
+    if (tries > 5 || now - movedAt > 3000) return;
+    const box = area.getBoundingClientRect();
+    const from = Math.max(box.top, 0);
+    const to = Math.min(box.bottom, innerHeight, boxNow()?.getBoundingClientRect().top ?? innerHeight);
+    let run = 0;
+    let longest = 0;
+    for (let i = 0; i < 14; i++) {
+      const y = from + ((to - from) * (i + 0.5)) / 14;
+      run = [0.25, 0.4, 0.5, 0.6, 0.75].some((x) => writtenAt([box.left + box.width * x, y])) ? 0 : run + 1;
+      longest = Math.max(longest, run);
+    }
+    if (longest < 5) return;
+    const here = area;
+    const say = () => here.dispatchEvent(new Event("scroll"));
+    say();
+    if (now - movedAt < 200) return; // still moving: only told
+    const by = [0, 1, 60, here.clientHeight, 2 * here.clientHeight, 1][tries++];
+    if (tries === 6) dispatchEvent(new Event("resize"));
+    if (!by) return;
+    const was = hands;
+    away = true;
+    goTo(top >= by ? top - by : top + by);
+    say();
+    // The first ones at once, unseen. The last give the page a frame to think.
+    if (tries > 3) await frame();
+    if (here === area && here.isConnected && was === hands) goTo(top);
+    say();
+    away = false;
+  };
+  setInterval(() => void drawHere(), 150);
   Object.defineProperty(Element.prototype, "scrollTop", {
     ...raw.top,
     set(value) {
       note("scrollTop=", this);
-      if (!(held() && this === area)) raw.top.set.call(this, value);
+      if (!(held() && this === area) || settles(value)) raw.top.set.call(this, value);
       else tellWhereItIs();
     },
   });
   for (const [name, original] of [["scrollTo", raw.to], ["scrollBy", raw.by], ["scroll", raw.scroll]])
     Element.prototype[name] = function (...args) {
       note(name, this);
-      if (!(held() && this === area)) return original.apply(this, args);
+      if (!(held() && this === area) || settles(reached(name, args))) return original.apply(this, args);
       tellWhereItIs();
     };
   Element.prototype.scrollIntoView = function (...args) {
@@ -250,7 +296,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-mic 23.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-mic 24.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell("A página pulou.", report, ["↩ Voltar", () => {
         goTo(was.top);
         pin();
@@ -299,6 +345,23 @@
     const off = (el) => Math.abs(el.getBoundingClientRect().top - anchorTop);
     return [...area.querySelectorAll(anchor.tagName)].filter((el) => el.textContent === says && el.getClientRects().length).sort((a, b) => off(a) - off(b))[0] ?? null;
   };
+  /**
+   * Holding is a small correction now and then. One big correction after another means that the page and this script
+   * are pulling at each other, and then it is better to let go than to shake.
+   */
+  let pulls = [];
+  const pulled = (by) => {
+    if (Math.abs(by) < 30) return false;
+    const now = performance.now();
+    pulls = [...pulls.filter(([at]) => at > now - 1000), [now, Math.round(by)]];
+    if (pulls.length < 12) return false;
+    const report = [`scroll-lock-and-mic 24.0`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
+    pulls = [];
+    pinned = false;
+    anchor = null;
+    tell("A página brigou com o script, e ele soltou.", report);
+    return true;
+  };
   const keep = () => {
     if (path !== location.pathname) {
       path = location.pathname;
@@ -316,11 +379,11 @@
           pin();
         }
       } else if (!anchor) {
-        if (Math.abs(area.scrollTop - areaTop) > 1) goTo(areaTop);
+        if (Math.abs(area.scrollTop - areaTop) > 1 && !pulled(areaTop - area.scrollTop)) goTo(areaTop);
       } else if (anchor.isConnected && anchor.getClientRects().length && anchor.textContent.startsWith(says)) {
         lostAt = 0;
         const moved = anchor.getBoundingClientRect().top - anchorTop;
-        if (Math.abs(moved) > 1) {
+        if (Math.abs(moved) > 1 && !pulled(moved)) {
           goTo(area.scrollTop + moved);
           areaTop = area.scrollTop;
         }
@@ -330,8 +393,9 @@
         lostAt ||= performance.now();
         if (again) anchor = again;
         else {
-          goTo(areaTop);
-          if (performance.now() - lostAt > 1500) pin();
+          if (pulled(areaTop - area.scrollTop)) lostAt = 0;
+          else goTo(areaTop);
+          if (lostAt && performance.now() - lostAt > 1500) pin();
         }
       }
     }
@@ -378,14 +442,15 @@
   };
   const seen = (el) => el.getClientRects().length > 0;
   const quoteButton = () => [...document.querySelectorAll("button, [role=button], [role=menuitem]")].find((b) => /^(quote|citar)$/i.test((b.textContent.trim() || b.getAttribute("aria-label") || "").trim()) && seen(b));
-  const drawMic = () => {
+  const draw = (d) => {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: 16, height: 16, fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round" })) svg.setAttribute(k, v);
     const path = document.createElementNS(svg.namespaceURI, "path");
-    path.setAttribute("d", "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21");
+    path.setAttribute("d", d);
     svg.append(path);
     return svg;
   };
+  const drawMic = () => draw("M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21");
   const make = (css, ...inside) => {
     const el = document.createElement("div");
     el.style.cssText = css;
@@ -707,22 +772,33 @@
     };
   };
   const coverUp = () => stillPicture()();
-  const goBackTo = async ({ text, top }, above) => {
-    const turn = ++going;
+  /** Goes there with the page's own scrolling held, so the two do not pull at each other on the way. */
+  const goBackTo = async (...where) => {
+    const mine = (trip = ++going);
+    watching = Math.max(watching, performance.now() + 5000);
+    notes.length = 0;
+    try {
+      return await travel(mine, ...where);
+    } finally {
+      if (trip === mine) trip = 0;
+    }
+  };
+  const travel = async (turn, { text, top }, above, find = () => findText(text, above), height = null) => {
     const moved = hands;
     const over = () => turn !== going || moved !== hands; // you sent, scrolled or clicked another
     const from = area.scrollTop;
     const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    const light = (el) => !height && flash(el, text, above); // a bookmark shows itself
     settling = false;
     pinned = false;
-    let el = findText(text, above);
+    let el = find();
     // What is far away is not drawn yet. Look around where it was when quoted, or else some screens up, for a second at most.
     // Where everything is already drawn, scrolling would find nothing more.
     const screen = area.clientHeight;
     let drawn = 0;
     const drawing = new MutationObserver(() => drawn++);
     drawing.observe(area, { childList: true, subtree: true });
-    const places = top === undefined ? Array.from({ length: 20 }, (_, i) => from - (i + 1) * 0.85 * screen) : [0, -0.8, 0.8, -1.6, 1.6, -2.4, 2.4].map((n) => top + n * screen);
+    const places = top === undefined ? Array.from({ length: 20 }, (_, i) => from - (i + 1) * 0.85 * screen) : [...[0, -0.8, 0.8, -1.6, 1.6, -2.4, 2.4].map((n) => top + n * screen), ...(height ? Array.from({ length: 20 }, (_, i) => from - (i + 1) * 0.85 * screen) : [])];
     let uncover = null;
     const giveUp = () => {
       drawing.disconnect();
@@ -737,31 +813,51 @@
       goTo(place);
       await wait(top === undefined ? 45 : 90);
       if (over()) return giveUp();
-      el = findText(text, above);
+      el = find();
       if (top === undefined && !drawn && place < from - 1.5 * screen) break;
     }
     if (!el) {
       giveUp();
-      return pin();
+      pin();
+      return false;
     }
     drawing.disconnect();
-    // Twice: what is drawn on the way changes the heights.
-    for (let i = 0; i < 2; i++) {
-      goTo(depth(el) - area.getBoundingClientRect().top - Math.min(area.clientHeight, innerHeight) * 0.3);
-      if (i === 0 && !uncover) flash(el, text, above);
-      await wait(60);
+    // Until it stays put: what is drawn on the way changes the heights. Behind the picture, so none of it shows.
+    const wanted = () => (height ?? depth)(el) - area.getBoundingClientRect().top - Math.min(area.clientHeight, innerHeight) * 0.3;
+    if (Math.abs(wanted() - from) > screen) uncover ??= coverUp();
+    else light(el);
+    let lost = null;
+    for (let i = 0, still = 0; i < 24 && still < 2; i++) {
+      // Not drawn any more: what was drawn above it pushed it out of sight. Most likely down, so there first.
+      if (!el.isConnected) {
+        still = 0;
+        lost ??= { top: area.scrollTop, looks: [0.8, 1.6, 2.4, -0.8, 3.2, 4, -1.6, 4.8] };
+        const look = lost.looks.shift();
+        if (look === undefined) break;
+        goTo(lost.top + look * area.clientHeight);
+        await wait(50);
+        if (over()) return uncover?.();
+        el = find() ?? el;
+        if (el.isConnected) lost = null;
+        continue;
+      }
+      const to = Math.max(0, Math.min(wanted(), area.scrollHeight - area.clientHeight));
+      still = Math.abs(to - area.scrollTop) < 3 ? still + 1 : 0;
+      if (!still) goTo(to);
+      await wait(50);
       if (over()) return uncover?.();
-      if (!el.isConnected) el = findText(text, above) ?? el;
+      if (!el.isConnected) el = find() ?? el;
     }
     if (uncover) {
       uncover();
-      flash(el, text, above);
+      light(el);
     }
     pin();
+    return true;
   };
   addEventListener("click", (e) => {
     const target = e.target;
-    if (!e.isTrusted || !(target instanceof Element) || closePop || talking || String(getSelection()).trim() || target.closest(EDITOR) || target.closest("a, #scroll-lock-notice")) return;
+    if (!e.isTrusted || !(target instanceof Element) || closePop || talking || String(getSelection()).trim() || target.closest(EDITOR) || target.closest("a, #scroll-lock-notice, #scroll-lock-mark, #scroll-lock-to-mark")) return;
     const main = mainArea();
     if (!main) return;
     if (main !== area) {
@@ -803,6 +899,162 @@
     for (const el of added) el.remove();
     added = [];
   };
+  // Where you stopped reading: one bookmark per conversation, at the start of the line you highlight.
+  const SAVED = "scroll-lock-marks"; // kept in this browser only
+  const BLUE = "rgb(44 111 187)";
+  const drawMark = (filled) => {
+    const svg = draw("M7 3.5h10a1 1 0 0 1 1 1V20.5l-6-4.5-6 4.5V4.5a1 1 0 0 1 1-1Z");
+    if (filled) svg.setAttribute("fill", "currentColor");
+    return svg;
+  };
+  const allMarks = () => {
+    try {
+      return JSON.parse(localStorage.getItem(SAVED)) ?? {};
+    } catch {
+      return {};
+    }
+  };
+  let mark = null; // { tag, text, before, at, top } of this conversation
+  let markOf = null; // the address it was read for
+  let marked = null; // the piece of text on the page
+  let lookAgain = 0;
+  const saveMark = (next) => {
+    const { [location.pathname]: _, ...others } = allMarks();
+    // The hundred latest conversations are plenty.
+    const kept = Object.entries(others).slice(-99);
+    try {
+      localStorage.setItem(SAVED, JSON.stringify(Object.fromEntries(next ? [...kept, [location.pathname, next]] : kept)));
+    } catch {
+      // Full or blocked: it still works until the page closes.
+    }
+    mark = next;
+    marked = null;
+    lookAgain = 0;
+  };
+  /** What is written right before it, to tell two equal lines apart. */
+  const textBefore = (el) => {
+    for (let up = 0; up < 5 && el && el !== area; up++, el = el.parentElement) {
+      const text = squash(el.previousElementSibling?.textContent ?? "");
+      if (text) return text.slice(-60);
+    }
+    return "";
+  };
+  const findMark = () => {
+    const same = [...area.getElementsByTagName(mark.tag)].filter((el) => el.textContent.length < 20000 && squash(el.textContent).startsWith(mark.text) && el.getClientRects().length && !inQuote(el) && !nearEditor(el));
+    // Few words, such as a heading, are written in many places: only the one that follows the same text will do.
+    if (mark.text.length < 40 && mark.before) return same.find((el) => textBefore(el) === mark.before) ?? null;
+    if (same.length < 2) return same[0] ?? null;
+    const far = (el) => Math.abs(depth(el) - mark.top);
+    return same.find((el) => textBefore(el) === mark.before) ?? same.sort((a, b) => far(a) - far(b))[0];
+  };
+  /** The top of the line, wherever it fell with the width of now. */
+  const markedLine = (el) => {
+    const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let left = mark.at;
+    for (let node = texts.nextNode(); node; left -= node.length, node = texts.nextNode()) {
+      if (left >= node.length) continue;
+      const range = document.createRange();
+      range.setStart(node, left);
+      range.setEnd(node, left + 1);
+      const box = range.getClientRects()[0];
+      if (box) return box.top;
+    }
+    return el.getBoundingClientRect().top;
+  };
+  const markHere = (e) => {
+    e.stopPropagation();
+    const selection = getSelection();
+    const main = mainArea();
+    if (!selection.rangeCount || !main) return;
+    area = main;
+    const range = selection.getRangeAt(0);
+    let node = range.startContainer;
+    let from = range.startOffset;
+    if (node.nodeType !== 3) {
+      node = document.createTreeWalker(node.childNodes[from] ?? node, NodeFilter.SHOW_TEXT).nextNode() ?? node.childNodes[from];
+      from = 0;
+    }
+    let el = node?.nodeType === 3 ? node.parentElement : null;
+    while (el && el !== area && /^(inline|contents)/.test(getComputedStyle(el).display)) el = el.parentElement;
+    if (!el || el === area || !area.contains(el)) return;
+    const upTo = document.createRange();
+    upTo.setStart(el, 0);
+    upTo.setEnd(node, from);
+    const at = String(upTo.cloneContents().textContent).length;
+    const gap = el.textContent.slice(at).search(/\S/); // the blank before the first word may be on the line above
+    saveMark({ tag: el.tagName.toLowerCase(), text: squash(el.textContent).slice(0, 120), before: textBefore(el), at: at + Math.max(0, gap), top: Math.round(depth(el)) });
+    marked = el;
+    selection.removeAllRanges();
+    removeMic();
+    showMark();
+  };
+  const ribbon = make(`position:absolute;left:0;top:-15px;padding:6px 6px 10px 0;color:${BLUE};cursor:pointer;pointer-events:auto`, drawMark(true));
+  ribbon.title = "Tirar o marcador";
+  ribbon.addEventListener("click", (e) => {
+    e.stopPropagation();
+    saveMark(null);
+    showMark();
+  });
+  const flag = make("position:absolute;height:0;z-index:5;pointer-events:none", make(`position:absolute;left:22px;right:0;top:0;border-top:2px dashed ${BLUE};opacity:.7`), ribbon);
+  flag.id = "scroll-lock-mark";
+  const toMark = make(`position:fixed;z-index:2147482000;display:none;align-items:center;gap:6px;padding:6px 12px 6px 9px;border-radius:16px;border:1px solid ${BLUE};background:#fff;color:${BLUE};font:600 13px sans-serif;cursor:pointer;box-shadow:0 2px 8px rgb(0 0 0/.12);user-select:none`, drawMark(true), "Ir para onde parei");
+  toMark.id = "scroll-lock-to-mark";
+  toMark.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    if (toMark.dataset.going || !mark) return;
+    toMark.dataset.going = "1";
+    const word = toMark.lastChild;
+    const { top, text } = mark;
+    const moved = hands;
+    const found = await goBackTo({ text, top }, Infinity, () => (mark ? (marked = findMark()) : null), (el) => area.scrollTop + markedLine(el));
+    if (!found && hands === moved) {
+      word.data = "Não achei. Suba um pouco e tente de novo";
+      await new Promise((done) => setTimeout(done, 2500));
+    }
+    word.data = "Ir para onde parei";
+    delete toMark.dataset.going;
+    showMark();
+  });
+  const showMark = () => {
+    if (markOf !== location.pathname) {
+      markOf = location.pathname;
+      mark = allMarks()[markOf] ?? null;
+      marked = null;
+      lookAgain = 0;
+    }
+    const main = mark ? mainArea() ?? area : null;
+    if (!mark || !main?.isConnected) {
+      flag.remove();
+      toMark.remove();
+      return;
+    }
+    if (marked && (!marked.isConnected || !main.contains(marked))) marked = null;
+    if (!marked && performance.now() > lookAgain) {
+      area ??= main;
+      if (area === main) marked = findMark();
+      lookAgain = performance.now() + 1000;
+    }
+    const box = main === document.scrollingElement ? { top: 0, bottom: innerHeight, left: 0 } : main.getBoundingClientRect();
+    let visible = false;
+    if (marked) {
+      if (main !== document.scrollingElement && getComputedStyle(main).position === "static") main.style.position = "relative";
+      const line = markedLine(marked);
+      const text = marked.getBoundingClientRect();
+      const left = Math.max(text.left - 24, box.left + 2);
+      const home = main === document.scrollingElement ? document.body : main;
+      if (flag.parentElement !== home) home.append(flag);
+      const shift = home === document.body ? { x: scrollX, y: scrollY } : { x: main.scrollLeft - box.left - main.clientLeft, y: main.scrollTop - box.top - main.clientTop };
+      Object.assign(flag.style, { left: `${left + shift.x}px`, top: `${line - 3 + shift.y}px`, width: `${text.right - left}px` });
+      visible = line > box.top - 4 && line < Math.min(box.bottom, boxNow()?.getBoundingClientRect().top ?? innerHeight);
+    } else flag.remove();
+    const writing = boxNow()?.getBoundingClientRect();
+    const show = !visible && writing && writing.top > 80;
+    // Next to the right end of the text box, above it, out of the way of what is centered there.
+    if (show) Object.assign(toMark.style, { display: "inline-flex", right: `${Math.max(8, innerWidth - writing.right)}px`, bottom: `${innerHeight - writing.top + 26}px` });
+    if (!show) toMark.remove();
+    else if (!toMark.isConnected) document.body.append(toMark);
+  };
+  setInterval(showMark, 250);
   const BUTTONS = "button, [role=button], [role=menuitem]";
   let warned = false;
   /** An older copy of this script puts a microphone of its own there, and fights over the scroll. */
@@ -810,7 +1062,7 @@
     const others = [...document.querySelectorAll('[title="Citar e falar"]')].filter((el) => !added.some((mine) => mine.contains(el)));
     if (warned || !others.length) return;
     warned = true;
-    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 23.0.", "scroll-lock-and-mic 23.0: outra cópia ligada");
+    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 24.0.", "scroll-lock-and-mic 24.0: outra cópia ligada");
   };
   const placeMic = () => {
     lookForAnother();
@@ -824,40 +1076,43 @@
     if (added.length && added.every((el) => el.parentElement === row)) return;
     removeMic();
 
-    const face = document.createElement("div"); // looks like "Quote"
-    face.className = quote.className;
-    face.title = "Citar e falar";
-    Object.assign(face.style, { display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer", userSelect: "none" });
-    face.style.color = getComputedStyle(quote).color;
-    face.style.height = `${quote.getBoundingClientRect().height}px`;
-    face.style.boxSizing = "border-box";
-    face.append(drawMic());
-    for (const type of ["pointerdown", "mousedown"]) face.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); }); // the passage stays selected
-    face.addEventListener("click", quoteAndTalk);
-    let mic = face;
-    if (cell !== quote) {
-      mic = cell.cloneNode(false);
-      mic.removeAttribute("id");
-      mic.append(face);
-    }
-    // At the end of the bar, to leave the order of Claude's own buttons alone.
-    row.append(mic);
-    added = [mic];
-
+    const button = (title, icon, act) => {
+      const face = document.createElement("div"); // looks like "Quote"
+      face.className = quote.className;
+      face.title = title;
+      Object.assign(face.style, { display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer", userSelect: "none" });
+      face.style.color = getComputedStyle(quote).color;
+      face.style.height = `${quote.getBoundingClientRect().height}px`;
+      face.style.boxSizing = "border-box";
+      face.append(icon);
+      for (const type of ["pointerdown", "mousedown"]) face.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); }); // the passage stays selected
+      face.addEventListener("click", act);
+      if (cell === quote) return face;
+      const whole = cell.cloneNode(false);
+      whole.removeAttribute("id");
+      whole.append(face);
+      return whole;
+    };
     // The same divider that separates the other two, or a thin line if there is none to copy.
     const before = cell.previousElementSibling;
     const line = (el, side) => el && parseFloat(getComputedStyle(el)[`border${side}Width`]) > 0;
-    if (line(mic, "Left") || line(face, "Left") || line(cell, "Right") || line(quote, "Right")) return;
-    let divider;
-    if (before && !before.matches(BUTTONS) && !before.querySelector(BUTTONS)) {
-      divider = before.cloneNode(true);
-      divider.removeAttribute("id");
-    } else {
-      divider = document.createElement("div");
-      divider.style.cssText = "width:1px;align-self:stretch;flex:none;background:currentColor;opacity:.2";
+    const divider = () => {
+      if (before && !before.matches(BUTTONS) && !before.querySelector(BUTTONS)) {
+        const copy = before.cloneNode(true);
+        copy.removeAttribute("id");
+        return copy;
+      }
+      return make("width:1px;align-self:stretch;flex:none;background:currentColor;opacity:.2");
+    };
+    // At the end of the bar, to leave the order of Claude's own buttons alone.
+    for (const one of [button("Citar e falar", drawMic(), quoteAndTalk), button("Parei de ler aqui", drawMark(false), markHere)]) {
+      row.append(one);
+      added.push(one);
+      if ([one, one.firstElementChild].some((el) => line(el, "Left")) || line(cell, "Right") || line(quote, "Right")) continue;
+      const between = divider();
+      row.insertBefore(between, one);
+      added.push(between);
     }
-    row.insertBefore(divider, mic);
-    added = [divider, mic];
   };
   setInterval(placeMic, 200);
 })();

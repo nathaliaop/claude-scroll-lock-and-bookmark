@@ -2,11 +2,12 @@
 
 A userscript for Claude on the web (claude.ai).
 
-![On a sample page: a message is sent and the page stays, a passage is answered by voice, and a click on the quote goes back to it](demo.gif)
+![On a sample page: a message is sent and the page stays, a passage is answered by voice, a click on the quote goes back to it, and a bookmark is set and found again](demo.gif)
 
 - **Scroll lock**: the page stays where you are reading when you send a message. It only scrolls when you do.
 - **Highlight and talk**: highlight a passage and click the microphone next to "Quote". Talk, press Enter, and the quote and your words go to the text box. Esc cancels. With more than one quote, each answer is numbered: [1], [2], [3].
 - **Back to the quote**: click a quote to go to the passage it came from, which lights up for a moment. It looks for the passage without scrolling in front of you. After a reload it only finds what is up to some 15 screens away.
+- **Bookmark**: highlight any word and click the bookmark to mark where you stopped reading, at the start of that line. There is one per conversation, and marking again moves it. When it is out of sight, a button above the text box takes you to it. Click the ribbon to remove it.
 
 ## Install
 
@@ -18,7 +19,7 @@ Updates arrive by themselves. In Tampermonkey it is still called "Claude: scroll
 
 ## Good to know
 
-- The script stores nothing and sends nothing itself. Speech is recognized by your browser, and Chrome sends the audio to Google for that.
+- The script sends nothing itself. It stores only your bookmarks, in this browser: the first words of the marked paragraph and its place, for the last 100 conversations. Speech is recognized by your browser, and Chrome sends the audio to Google for that.
 - It listens in Brazilian Portuguese. To change it, edit `LANGUAGE` in the script. Its few messages are in Portuguese too.
 - It depends on how Claude's page is built, so a change there can break it.
 - This is a personal project, not made by Anthropic.
