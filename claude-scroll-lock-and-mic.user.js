@@ -4,7 +4,7 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, and clicking a quote takes you back to it.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      19.0
+// @version      20.0
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @run-at       document-start
@@ -178,7 +178,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-mic 19.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-mic 20.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell("A página pulou.", report, ["↩ Voltar", () => {
         goTo(was.top);
         pin();
@@ -321,6 +321,7 @@
     return el;
   };
   let quotes = 0; // how many quotes this message already has
+  let firstSaid = "";
   let closePop = null;
   const openPop = (range, quoted) => {
     closePop?.();
@@ -380,23 +381,41 @@
       };
       heard.start();
     };
+    const toTheEnd = (box) => {
+      if ("value" in box) return box.setSelectionRange(box.value.length, box.value.length);
+      getSelection().selectAllChildren(box);
+      getSelection().collapseToEnd();
+    };
+    const numberTheFirst = (box) => {
+      if ("value" in box) {
+        const at = box.value.indexOf(firstSaid);
+        if (at < 0) return; // you rewrote it
+        box.setSelectionRange(at, at);
+      } else {
+        const lines = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+        while (lines.nextNode() && !lines.currentNode.data.includes(firstSaid));
+        const line = lines.currentNode;
+        const at = line.nodeType === Node.TEXT_NODE ? line.data.indexOf(firstSaid) : -1;
+        if (at < 0) return;
+        getSelection().collapse(line, at);
+      }
+      document.execCommand("insertText", false, "[1] ");
+    };
     const type = (text) => {
       const box = editorNow();
       if (!box || !text) return;
       box.focus();
       const old = ("value" in box ? box.value : box.textContent).trim();
-      if ("value" in box) box.setSelectionRange(box.value.length, box.value.length);
-      else {
-        getSelection().selectAllChildren(box);
-        getSelection().collapseToEnd();
-      }
-      // With more than one quote, each answer says which one it belongs to.
+      // With more than one quote, each answer has the number of its quote. The first only gets its own now.
       quotes = old && quotes ? quotes + 1 : 1;
+      if (quotes === 1) firstSaid = text.slice(0, 40);
+      if (quotes === 2) numberTheFirst(box);
+      toTheEnd(box);
       if (quotes > 1) {
         if ("value" in box) document.execCommand("insertText", false, "\n");
         else document.execCommand("insertParagraph");
         const now = "value" in box ? box.value : box.innerText;
-        document.execCommand("insertText", false, `${/\n\s*$/.test(now) ? "" : " "}[${quotes}ª citação] ${text}`);
+        document.execCommand("insertText", false, `${/\n\s*$/.test(now) ? "" : " "}[${quotes}] ${text}`);
       } else document.execCommand("insertText", false, (old && "value" in box ? " " : "") + text);
     };
     // Quotes right away with the real "Quote" button, but the quote only shows in the text box when you finish.
@@ -683,7 +702,7 @@
     const others = [...document.querySelectorAll('[title="Citar e falar"]')].filter((el) => !added.some((mine) => mine.contains(el)));
     if (warned || !others.length) return;
     warned = true;
-    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 19.0.", "scroll-lock-and-mic 19.0: outra cópia ligada");
+    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 20.0.", "scroll-lock-and-mic 20.0: outra cópia ligada");
   };
   const placeMic = () => {
     lookForAnother();

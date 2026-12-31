@@ -3,7 +3,7 @@
 A userscript for Claude on the web (claude.ai).
 
 - **Scroll lock**: the page stays where you are reading when you send a message. It only scrolls when you do.
-- **Mic**: highlight a passage and click the microphone next to "Quote". Talk, press Enter, and the quote and your words go to the text box. Esc cancels.
+- **Mic**: highlight a passage and click the microphone next to "Quote". Talk, press Enter, and the quote and your words go to the text box. Esc cancels. With more than one quote, each answer is numbered: [1], [2], [3].
 - **Back to the quote**: click a quote to go to the passage it came from, which lights up for a moment. After a reload it only finds what is a few screens away.
 
 ## Install
