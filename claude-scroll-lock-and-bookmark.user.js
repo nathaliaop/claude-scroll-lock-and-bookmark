@@ -5,8 +5,8 @@
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
 // @version      26.3
-// @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js
-// @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js
+// @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-bookmark/main/claude-scroll-lock-and-bookmark.user.js
+// @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-bookmark/main/claude-scroll-lock-and-bookmark.user.js
 // @license      MIT
 // @run-at       document-start
 // @grant        none

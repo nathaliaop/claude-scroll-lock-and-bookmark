@@ -31,7 +31,7 @@ The page stays where you are reading when you send a message. It only scrolls wh
 ## Install
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/). In Chrome, also turn on "Allow User Scripts" in the extension's details.
-2. Open [the script](https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js) and click **Install**.
+2. Open [the script](https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-bookmark/main/claude-scroll-lock-and-bookmark.user.js) and click **Install**.
 3. Reload Claude.
 
 Updates arrive by themselves. To get one right away, open Tampermonkey's menu and choose "Check for userscript updates", then reload Claude.
