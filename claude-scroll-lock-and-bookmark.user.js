@@ -1,12 +1,12 @@
 // ==UserScript==
-// @name         Claude: scroll lock and mic
-// @namespace    https://github.com/nathaliaop/claude-scroll-lock-and-mic
+// @name         Claude: scroll lock and bookmark
+// @namespace    https://github.com/nathaliaop/claude-scroll-lock-and-bookmark
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, clicking a quote takes you back to it, and a bookmark keeps where you stopped reading.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      24.2
-// @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-mic.user.js
-// @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-mic.user.js
+// @version      25.0
+// @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js
+// @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
@@ -146,7 +146,7 @@
           tries = 0;
         } else if (performance.now() - blankAt > 3000) {
           // Nothing helped: better the page's own way than a white one.
-          const report = [`scroll-lock-and-mic 24.2`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
+          const report = [`scroll-lock-and-bookmark 25.0`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
           pinned = settling = false;
           anchor = null;
           if (area?.isConnected) goTo(area.scrollHeight);
@@ -295,7 +295,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-mic 24.2`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-bookmark 25.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell("A página pulou.", report, ["↩ Voltar", () => {
         goTo(was.top);
         pin();
@@ -354,7 +354,7 @@
     const now = performance.now();
     pulls = [...pulls.filter(([at]) => at > now - 1000), [now, Math.round(by)]];
     if (pulls.length < 12) return false;
-    const report = [`scroll-lock-and-mic 24.2`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
+    const report = [`scroll-lock-and-bookmark 25.0`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
     pulls = [];
     pinned = false;
     anchor = null;
@@ -1075,7 +1075,7 @@
     const others = [...document.querySelectorAll('[title="Citar e falar"]')].filter((el) => !added.some((mine) => mine.contains(el)));
     if (warned || !others.length) return;
     warned = true;
-    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 24.2.", "scroll-lock-and-mic 24.2: outra cópia ligada");
+    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and bookmark” 25.0.", "scroll-lock-and-bookmark 25.0: outra cópia ligada");
   };
   const placeMic = () => {
     lookForAnother();

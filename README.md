@@ -1,4 +1,4 @@
-# Claude: scroll lock and highlight
+# Claude: scroll lock and bookmark
 
 A userscript for Claude on the web (claude.ai).
 
@@ -12,10 +12,12 @@ A userscript for Claude on the web (claude.ai).
 ## Install
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/). In Chrome, also turn on "Allow User Scripts" in the extension's details.
-2. Open [the script](https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-mic.user.js) and click **Install**.
+2. Open [the script](https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js) and click **Install**.
 3. Reload Claude.
 
-Updates arrive by themselves. In Tampermonkey it is still called "Claude: scroll lock and mic", its first name: with another one, it would be installed a second time beside the old.
+Updates arrive by themselves. To get one right away, open Tampermonkey's menu and choose "Check for userscript updates", then reload Claude.
+
+If you have it under its first name, "Claude: scroll lock and mic", delete that one: it gets no more updates.
 
 ## Good to know
 
