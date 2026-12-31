@@ -1,6 +1,6 @@
 # Claude: scroll lock and bookmark
 
-A userscript for Claude on the web (claude.ai).
+A userscript for claude.ai, made for a browser on a computer. It does not work in the Claude apps. A personal project, not made by Anthropic.
 
 The pictures are simulations made with sample text, not recordings of Claude.
 
@@ -32,11 +32,7 @@ The page stays where you are reading when you send a message. It only scrolls wh
 
 Updates arrive by themselves. To get one right away, open Tampermonkey's menu and choose "Check for userscript updates", then reload Claude.
 
-If you have it under its first name, "Claude: scroll lock and mic", delete that one: it gets no more updates.
-
 ## Good to know
 
-- The script sends nothing itself. It stores only your bookmarks, in this browser: the first words of the marked paragraph and its place, for the last 100 conversations. Speech is recognized by your browser, and Chrome sends the audio to Google for that.
+- The script sends nothing itself. It stores only your bookmarks, in this browser. Speech is recognized by your browser, and Chrome sends the audio to Google for that.
 - It listens in Brazilian Portuguese. To change it, edit `LANGUAGE` in the script. Its few messages are in Portuguese too.
-- It depends on how Claude's page is built, so a change there can break it.
-- This is a personal project, not made by Anthropic.
