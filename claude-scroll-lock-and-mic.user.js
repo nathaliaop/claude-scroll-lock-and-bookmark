@@ -4,7 +4,7 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, and clicking a quote takes you back to it.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      20.0
+// @version      21.0
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-mic/main/claude-scroll-lock-and-mic.user.js
 // @run-at       document-start
@@ -82,6 +82,32 @@
     told.push(now);
     telling = true;
     queueMicrotask(tell); // before anything is painted
+  };
+  /** Nothing drawn in the lower part of the screen. */
+  const blankBelow = () => {
+    const box = area === document.scrollingElement ? { left: 0, top: 0, width: innerWidth, height: innerHeight } : area.getBoundingClientRect();
+    const bottom = Math.min(box.top + box.height, boxNow()?.getBoundingClientRect().top ?? innerHeight);
+    return [0.55, 0.65, 0.75, 0.85, 0.93].every((at) => {
+      const el = document.elementsFromPoint(box.left + box.width / 2, box.top + (bottom - box.top) * at).find((e) => area.contains(e));
+      return !el || el === area || !el.textContent.trim() || el.children.length > 0;
+    });
+  };
+  /** After sending, a list that woke up blank is moved by one pixel and back, which makes it draw. */
+  let waking = 0;
+  const wakeBlank = () => {
+    clearInterval(waking);
+    const until = performance.now() + 8000;
+    let tries = 0;
+    waking = setInterval(() => {
+      if (performance.now() > until || tries >= 20) return clearInterval(waking);
+      if (!held() || !blankBelow()) return;
+      tries++;
+      const top = area.scrollTop;
+      goTo(top > 0 ? top - 1 : top + 1);
+      area.dispatchEvent(new Event("scroll"));
+      goTo(top);
+      area.dispatchEvent(new Event("scroll"));
+    }, 120);
   };
   const goTo = (top) => raw.to.call(area, { top, behavior: "instant" });
   Object.defineProperty(Element.prototype, "scrollTop", {
@@ -171,6 +197,7 @@
   let going = 0; // changes when a trip to a quote is no longer wanted
   const afterSending = () => {
     const now = performance.now();
+    wakeBlank();
     if (now < watching) return;
     watching = now + 4000;
     notes.length = 0;
@@ -178,7 +205,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-mic 20.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-mic 21.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell("A página pulou.", report, ["↩ Voltar", () => {
         goTo(was.top);
         pin();
@@ -612,6 +639,25 @@
     };
     frame();
   };
+  /** A still picture of the conversation, over it, so looking for a passage does not show as scrolling. */
+  const coverUp = () => {
+    if (area === document.scrollingElement) return () => {};
+    const box = area.getBoundingClientRect();
+    const style = getComputedStyle(area);
+    let back = area;
+    while (back && /^(rgba\(.*, 0\)|transparent)$/.test(getComputedStyle(back).backgroundColor)) back = back.parentElement;
+    const still = area.cloneNode(true);
+    // Two things with one id would confuse the page.
+    for (const el of [still, ...still.querySelectorAll("[id]")]) el.removeAttribute("id");
+    still.setAttribute("aria-hidden", "true");
+    still.style.cssText += `;position:fixed!important;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px;margin:0;z-index:2147483000;max-width:none;max-height:none;cursor:progress;font:${style.font};color:${style.color};background:${back ? getComputedStyle(back).backgroundColor : "#fff"}`;
+    // What floats over the conversation, such as the text box, stays on top.
+    const front = boxNow()?.getBoundingClientRect();
+    if (front && front.top < box.bottom && front.top > box.top) still.style.clipPath = `inset(0 0 ${box.bottom - front.top}px 0)`;
+    document.body.append(still);
+    raw.top.set.call(still, area.scrollTop);
+    return () => still.remove();
+  };
   const goBackTo = async ({ text, top }, above) => {
     const turn = ++going;
     const moved = hands;
@@ -621,33 +667,46 @@
     settling = false;
     pinned = false;
     let el = findText(text, above);
-    // What is far away is not drawn yet. Look around where it was when quoted, or else only a few screens up: a long search is worse than none.
+    // What is far away is not drawn yet. Look around where it was when quoted, or else some screens up, for a second at most.
     // Where everything is already drawn, scrolling would find nothing more.
     const screen = area.clientHeight;
     let drawn = 0;
     const drawing = new MutationObserver(() => drawn++);
     drawing.observe(area, { childList: true, subtree: true });
-    const places = top === undefined ? [1, 2, 3, 4, 5, 6, 7, 8].map((n) => from - n * 0.85 * screen) : [0, -0.8, 0.8, -1.6, 1.6, -2.4, 2.4].map((n) => top + n * screen);
+    const places = top === undefined ? Array.from({ length: 20 }, (_, i) => from - (i + 1) * 0.85 * screen) : [0, -0.8, 0.8, -1.6, 1.6, -2.4, 2.4].map((n) => top + n * screen);
+    let uncover = null;
+    const giveUp = () => {
+      drawing.disconnect();
+      if (!uncover) return;
+      goTo(from);
+      uncover();
+      pin();
+    };
     for (const place of places) {
       if (el || (top === undefined && place < -screen)) break;
+      uncover ??= coverUp();
       goTo(place);
       await wait(top === undefined ? 45 : 90);
-      if (over()) return drawing.disconnect();
+      if (over()) return giveUp();
       el = findText(text, above);
       if (top === undefined && !drawn && place < from - 1.5 * screen) break;
     }
-    drawing.disconnect();
     if (!el) {
-      goTo(from);
+      giveUp();
       return pin();
     }
-    flash(el, text, above);
+    drawing.disconnect();
     // Twice: what is drawn on the way changes the heights.
     for (let i = 0; i < 2; i++) {
       goTo(depth(el) - area.getBoundingClientRect().top - Math.min(area.clientHeight, innerHeight) * 0.3);
+      if (i === 0 && !uncover) flash(el, text, above);
       await wait(60);
-      if (over()) return;
+      if (over()) return uncover?.();
       if (!el.isConnected) el = findText(text, above) ?? el;
+    }
+    if (uncover) {
+      uncover();
+      flash(el, text, above);
     }
     pin();
   };
@@ -702,7 +761,7 @@
     const others = [...document.querySelectorAll('[title="Citar e falar"]')].filter((el) => !added.some((mine) => mine.contains(el)));
     if (warned || !others.length) return;
     warned = true;
-    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 20.0.", "scroll-lock-and-mic 20.0: outra cópia ligada");
+    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 21.0.", "scroll-lock-and-mic 21.0: outra cópia ligada");
   };
   const placeMic = () => {
     lookForAnother();
