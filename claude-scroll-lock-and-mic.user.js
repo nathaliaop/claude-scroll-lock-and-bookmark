@@ -4,7 +4,7 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, clicking a quote takes you back to it, and a bookmark keeps where you stopped reading.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      24.0
+// @version      24.1
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-mic.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-mic.user.js
 // @run-at       document-start
@@ -143,7 +143,7 @@
           tries = 0;
         } else if (performance.now() - blankAt > 3000) {
           // Nothing helped: better the page's own way than a white one.
-          const report = [`scroll-lock-and-mic 24.0`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
+          const report = [`scroll-lock-and-mic 24.1`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
           pinned = settling = false;
           anchor = null;
           if (area?.isConnected) goTo(area.scrollHeight);
@@ -166,7 +166,7 @@
   let lastTop = -1;
   let movedAt = 0;
   let tries = 0;
-  const drawHere = async () => {
+  const drawHere = () => {
     if (!area?.isConnected || away || trip || dragging) return;
     const top = area.scrollTop;
     const now = performance.now();
@@ -190,17 +190,13 @@
     const by = [0, 1, 60, here.clientHeight, 2 * here.clientHeight, 1][tries++];
     if (tries === 6) dispatchEvent(new Event("resize"));
     if (!by) return;
-    const was = hands;
-    away = true;
+    // There and back at once, with nothing in between: waiting, you or the page could move, and the way back would be lost.
     goTo(top >= by ? top - by : top + by);
     say();
-    // The first ones at once, unseen. The last give the page a frame to think.
-    if (tries > 3) await frame();
-    if (here === area && here.isConnected && was === hands) goTo(top);
+    goTo(top);
     say();
-    away = false;
   };
-  setInterval(() => void drawHere(), 150);
+  setInterval(drawHere, 150);
   Object.defineProperty(Element.prototype, "scrollTop", {
     ...raw.top,
     set(value) {
@@ -296,7 +292,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-mic 24.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-mic 24.1`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell("A página pulou.", report, ["↩ Voltar", () => {
         goTo(was.top);
         pin();
@@ -355,7 +351,7 @@
     const now = performance.now();
     pulls = [...pulls.filter(([at]) => at > now - 1000), [now, Math.round(by)]];
     if (pulls.length < 12) return false;
-    const report = [`scroll-lock-and-mic 24.0`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
+    const report = [`scroll-lock-and-mic 24.1`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
     pulls = [];
     pinned = false;
     anchor = null;
@@ -1062,7 +1058,7 @@
     const others = [...document.querySelectorAll('[title="Citar e falar"]')].filter((el) => !added.some((mine) => mine.contains(el)));
     if (warned || !others.length) return;
     warned = true;
-    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 24.0.", "scroll-lock-and-mic 24.0: outra cópia ligada");
+    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and mic” 24.1.", "scroll-lock-and-mic 24.1: outra cópia ligada");
   };
   const placeMic = () => {
     lookForAnother();
@@ -1104,8 +1100,8 @@
       }
       return make("width:1px;align-self:stretch;flex:none;background:currentColor;opacity:.2");
     };
-    // At the end of the bar, to leave the order of Claude's own buttons alone.
-    for (const one of [button("Citar e falar", drawMic(), quoteAndTalk), button("Parei de ler aqui", drawMark(false), markHere)]) {
+    // At the end of the bar, to leave the order of Claude's own buttons alone. The microphone, used the most, has the corner.
+    for (const one of [button("Parei de ler aqui", drawMark(false), markHere), button("Citar e falar", drawMic(), quoteAndTalk)]) {
       row.append(one);
       added.push(one);
       if ([one, one.firstElementChild].some((el) => line(el, "Left")) || line(cell, "Right") || line(quote, "Right")) continue;
