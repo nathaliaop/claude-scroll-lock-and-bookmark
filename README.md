@@ -4,12 +4,6 @@ A userscript for Claude on the web (claude.ai).
 
 The pictures are simulations made with sample text, not recordings of Claude.
 
-## Scroll lock
-
-The page stays where you are reading when you send a message. It only scrolls when you do.
-
-![You scroll up to read again and send a message: the page stays, and the answer waits at the end](demo/scroll-lock.gif)
-
 ## Highlight and talk
 
 Highlight a passage and click the microphone next to "Quote". Talk, press Enter, and the quote and your words go to the text box. Esc cancels. With more than one quote, each answer is numbered: [1], [2], [3].
@@ -23,6 +17,12 @@ Click a quote to go back to the passage it came from, which lights up for a mome
 Highlight any word and click the bookmark to mark where you stopped reading, at the start of that line. There is one per conversation, and marking again moves it. When it is out of sight, a button above the text box takes you to it. Click the ribbon to remove it.
 
 ![A line is marked, found again with one click, and the mark is removed](demo/bookmark.gif)
+
+## Scroll lock
+
+The page stays where you are reading when you send a message. It only scrolls when you do.
+
+![You scroll up to read again and send a message: the page stays, and the answer waits at the end](demo/scroll-lock.gif)
 
 ## Install
 
