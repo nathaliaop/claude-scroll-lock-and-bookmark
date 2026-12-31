@@ -4,7 +4,7 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, clicking a quote takes you back to it, and a bookmark keeps where you stopped reading.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      26.0
+// @version      26.1
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js
 // @license      MIT
@@ -168,7 +168,7 @@
           tries = 0;
         } else if (performance.now() - blankAt > 3000) {
           // Nothing helped: better the page's own way than a white one.
-          const report = [`scroll-lock-and-bookmark 26.0`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
+          const report = [`scroll-lock-and-bookmark 26.1`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
           pinned = settling = false;
           anchor = null;
           if (area?.isConnected) goTo(area.scrollHeight);
@@ -211,7 +211,7 @@
     };
     const under = document.elementsFromPoint(box.left + box.width / 2, (Math.max(box.top, 0) + Math.min(box.bottom, innerHeight)) * 0.6).filter((e) => area.contains(e));
     const row = under.find((e) => e.parentElement?.childElementCount > 2)?.parentElement ?? under[0] ?? area;
-    const report = [`scroll-lock-and-bookmark 26.0`, `parte branca ${rows} de 45; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight - area.clientHeight}, tela ${area.clientHeight}`, `segurando ${pinned}, principal ${mainArea() === area}`, "embaixo:", ...under.map(line), "lista:", ...[...row.children].slice(-14).map(line), ...notes].join("\n");
+    const report = [`scroll-lock-and-bookmark 26.1`, `parte branca ${rows} de 45; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight - area.clientHeight}, tela ${area.clientHeight}`, `segurando ${pinned}, principal ${mainArea() === area}`, "embaixo:", ...under.map(line), "lista:", ...[...row.children].slice(-14).map(line), ...notes].join("\n");
     tell(inWords("Part of the page stayed blank.", "Ficou uma parte branca."), report);
   };
   /** How tall the conversation is while the blank at its end is known to be the room kept for the answer. */
@@ -391,7 +391,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-bookmark 26.0`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-bookmark 26.1`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell(inWords("The page jumped.", "A página pulou."), report, [inWords("↩ Go back", "↩ Voltar"), () => {
         goTo(was.top);
         pin();
@@ -450,7 +450,7 @@
     const now = performance.now();
     pulls = [...pulls.filter(([at]) => at > now - 1000), [now, Math.round(by)]];
     if (pulls.length < 12) return false;
-    const report = [`scroll-lock-and-bookmark 26.0`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
+    const report = [`scroll-lock-and-bookmark 26.1`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
     pulls = [];
     pinned = false;
     anchor = null;
@@ -674,6 +674,7 @@
         const before = linesOf(box);
         await write(box, text);
         await putRight(box, before, text);
+        if (quotes > 1) await nextLine(box);
       } finally {
         typing = false;
       }
@@ -690,15 +691,36 @@
       await moment();
       // A list, a mention or code would lose its form.
       if (right() || "value" in box || box.querySelector("li, pre, [contenteditable='false'] img, [data-type]")) return;
+      await rewrite(box, wanted);
+    };
+    const rewrite = async (box, lines) => {
       box.focus();
       getSelection().selectAllChildren(box);
       for (let i = 0; i < 4; i++) await moment();
-      for (const [i, line] of wanted.entries()) {
+      for (const [i, line] of lines.entries()) {
         if (i) document.execCommand("insertParagraph");
         await moment();
         insert(line);
         await moment();
       }
+    };
+    /** The line waiting at the end for whatever you add, if it is still empty. */
+    const emptyLine = (box) => {
+      const last = "value" in box ? null : [...box.children].filter((el) => el.getAttribute("contenteditable") !== "false").pop();
+      return last?.matches("p, div") && !last.textContent.trim() && !last.querySelector("img, [data-type]") ? last : null;
+    };
+    /** What you add after a numbered answer goes on a line of its own, or it would be part of that answer. */
+    const nextLine = async (box) => {
+      const lines = linesOf(box);
+      toTheEnd(box);
+      await moment();
+      if ("value" in box) return void insert("\n");
+      document.execCommand("insertParagraph");
+      await moment();
+      if (linesOf(box).join("\n") === lines.join("\n") || box.querySelector("li, pre, [data-type]")) return;
+      // The editor split a line in the middle instead.
+      await rewrite(box, lines);
+      document.execCommand("insertParagraph");
     };
     const write = async (box, text) => {
       box.focus();
@@ -707,10 +729,12 @@
       // With more than one quote, each answer has the number of its quote. The first only gets its own now.
       quotes = old && quotes ? quotes + 1 : 1;
       if (quotes === 1) firstSaid = text.slice(0, 40);
-      toTheEnd(box);
+      const waiting = old && emptyLine(box);
+      if (waiting) getSelection().collapse(waiting, 0);
+      else toTheEnd(box);
       await moment();
       // On a line of its own, whatever was there before.
-      if (old) {
+      if (old && !waiting && !("value" in box && box.value.endsWith("\n"))) {
         if ("value" in box) insert("\n");
         else document.execCommand("insertParagraph");
         await moment();
@@ -1244,7 +1268,7 @@
     const others = [...document.querySelectorAll('[title="Citar e falar"]')].filter((el) => !added.some((mine) => mine.contains(el)));
     if (warned || !others.length) return;
     warned = true;
-    tell(inWords("Another copy of this script is on, and the two fight. In Tampermonkey, keep only “Claude: scroll lock and bookmark” 26.0.", "Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and bookmark” 26.0."), "scroll-lock-and-bookmark 26.0: outra cópia ligada");
+    tell(inWords("Another copy of this script is on, and the two fight. In Tampermonkey, keep only “Claude: scroll lock and bookmark” 26.1.", "Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and bookmark” 26.1."), "scroll-lock-and-bookmark 26.1: outra cópia ligada");
   };
   const placeMic = () => {
     lookForAnother();
