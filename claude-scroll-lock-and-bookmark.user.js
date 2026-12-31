@@ -4,7 +4,7 @@
 // @description  The page stays where you are when you send a message, you can reply to a highlighted passage by voice, clicking a quote takes you back to it, and a bookmark keeps where you stopped reading.
 // @match        https://claude.ai/*
 // @match        https://*.claude.ai/*
-// @version      25.1
+// @version      25.2
 // @updateURL    https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js
 // @downloadURL  https://raw.githubusercontent.com/nathaliaop/claude-scroll-lock-and-highlight/main/claude-scroll-lock-and-bookmark.user.js
 // @run-at       document-start
@@ -146,7 +146,7 @@
           tries = 0;
         } else if (performance.now() - blankAt > 3000) {
           // Nothing helped: better the page's own way than a white one.
-          const report = [`scroll-lock-and-bookmark 25.1`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
+          const report = [`scroll-lock-and-bookmark 25.2`, `ficou branca; altura ${Math.round(start.top)} -> ${Math.round(area?.scrollTop ?? -1)} de ${area?.scrollHeight}; ${tries} tentativas`, `segurando ${pinned}, área ${describe(area)} ligada ${area?.isConnected}, principal ${mainArea() === area}`, `dentro ${[...(area?.querySelectorAll("*") ?? [])].slice(0, 12).map((e) => `${describe(e)} ${e.getAttribute("style") ?? ""}`.slice(0, 110)).join(" | ")}`, ...notes].join("\n");
           pinned = settling = false;
           anchor = null;
           if (area?.isConnected) goTo(area.scrollHeight);
@@ -189,7 +189,7 @@
     };
     const under = document.elementsFromPoint(box.left + box.width / 2, (Math.max(box.top, 0) + Math.min(box.bottom, innerHeight)) * 0.6).filter((e) => area.contains(e));
     const row = under.find((e) => e.parentElement?.childElementCount > 2)?.parentElement ?? under[0] ?? area;
-    const report = [`scroll-lock-and-bookmark 25.1`, `parte branca ${rows} de 45; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight - area.clientHeight}, tela ${area.clientHeight}`, `segurando ${pinned}, principal ${mainArea() === area}`, "embaixo:", ...under.map(line), "lista:", ...[...row.children].slice(-14).map(line), ...notes].join("\n");
+    const report = [`scroll-lock-and-bookmark 25.2`, `parte branca ${rows} de 45; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight - area.clientHeight}, tela ${area.clientHeight}`, `segurando ${pinned}, principal ${mainArea() === area}`, "embaixo:", ...under.map(line), "lista:", ...[...row.children].slice(-14).map(line), ...notes].join("\n");
     tell("Ficou uma parte branca.", report);
   };
   let lastTop = -1;
@@ -325,7 +325,7 @@
     setTimeout(() => {
       if (hands !== was.hands || !was.view || document.getElementById("scroll-lock-notice")) return;
       if (inView() === was.view) return;
-      const report = [`scroll-lock-and-bookmark 25.1`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
+      const report = [`scroll-lock-and-bookmark 25.2`, `antes ${Math.round(was.top)} de ${was.max}; depois ${Math.round(area?.scrollTop ?? -1)} de ${area ? area.scrollHeight - area.clientHeight : -1}`, `mesma área ${area === was.area}, ligada ${was.area?.isConnected}, segurando ${pinned}, marcado ${Boolean(anchor)} ${anchor?.isConnected}`, `área ${describe(area)} | ${area ? getComputedStyle(area).flexDirection + " " + getComputedStyle(area).display : ""}`, `principal agora ${mainArea() === area} ${describe(mainArea())}`, ...notes].join("\n");
       tell("A página pulou.", report, ["↩ Voltar", () => {
         goTo(was.top);
         pin();
@@ -384,7 +384,7 @@
     const now = performance.now();
     pulls = [...pulls.filter(([at]) => at > now - 1000), [now, Math.round(by)]];
     if (pulls.length < 12) return false;
-    const report = [`scroll-lock-and-bookmark 25.1`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
+    const report = [`scroll-lock-and-bookmark 25.2`, `a página e o script brigaram; altura ${Math.round(area.scrollTop)} de ${area.scrollHeight}`, `puxões ${pulls.map(([, much]) => much).join(" ")}`, `marcado ${describe(anchor)} ${anchor?.isConnected}, área ${describe(area)}, principal ${mainArea() === area}`, ...notes].join("\n");
     pulls = [];
     pinned = false;
     anchor = null;
@@ -489,6 +489,19 @@
   let quotes = 0; // how many quotes this message already has
   let firstSaid = "";
   let closePop = null;
+  /** The lines you can write in. What the page only shows in there, such as a hint, does not count. */
+  const written = (box) => {
+    const all = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    const found = [];
+    while (all.nextNode()) if (all.currentNode.parentElement.isContentEditable) found.push(all.currentNode);
+    return found;
+  };
+  const textOf = (box) => ("value" in box ? box.value : written(box).map((n) => n.data).join("")).trim();
+  // Sent or erased: the next message counts its quotes from the start.
+  setInterval(() => {
+    const box = quotes && !closePop && editorNow();
+    if (box && !textOf(box)) quotes = 0;
+  }, 200);
   const openPop = (range, quoted) => {
     closePop?.();
     const page = getComputedStyle(document.body);
@@ -547,14 +560,6 @@
       };
       heard.start();
     };
-    /** The lines you can write in. What the page only shows in there, such as a hint, does not count. */
-    const written = (box) => {
-      const all = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-      const found = [];
-      while (all.nextNode()) if (all.currentNode.parentElement.isContentEditable) found.push(all.currentNode);
-      return found;
-    };
-    const textOf = (box) => ("value" in box ? box.value : written(box).map((n) => n.data).join("")).trim();
     const toTheEnd = (box) => {
       if ("value" in box) return box.setSelectionRange(box.value.length, box.value.length);
       const last = written(box).pop();
@@ -585,10 +590,13 @@
       if (quotes === 1) firstSaid = text.slice(0, 40);
       toTheEnd(box);
       await moment();
-      if (quotes === 1) return void insert((old && "value" in box ? " " : "") + text);
-      if ("value" in box) insert("\n");
-      else document.execCommand("insertParagraph");
-      await moment();
+      // On a line of its own, whatever was there before.
+      if (old) {
+        if ("value" in box) insert("\n");
+        else document.execCommand("insertParagraph");
+        await moment();
+      }
+      if (quotes === 1) return void insert(text);
       insert(`[${quotes}] ${text}`);
       await moment();
       if (quotes === 2 && toTheFirst(box)) {
@@ -1105,7 +1113,7 @@
     const others = [...document.querySelectorAll('[title="Citar e falar"]')].filter((el) => !added.some((mine) => mine.contains(el)));
     if (warned || !others.length) return;
     warned = true;
-    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and bookmark” 25.1.", "scroll-lock-and-bookmark 25.1: outra cópia ligada");
+    tell("Há outro script igual a este ligado, e os dois brigam. No Tampermonkey, deixe só o “Claude: scroll lock and bookmark” 25.2.", "scroll-lock-and-bookmark 25.2: outra cópia ligada");
   };
   const placeMic = () => {
     lookForAnother();
